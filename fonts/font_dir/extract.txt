@@ -1,0 +1,285 @@
+2026-02-25 21:14:07.765577: Typography prompt:
+# Typography Prompt - Font Selection Only
+
+You are a typography expert selecting fonts for a poster design.
+
+**IMPORTANT**: Colors have already been determined by visual analysis of the background image. DO NOT change or suggest colors. Preserve the original r g b a format and values. Preserve ALL existing fields including layout effects, rotation, font_size_ratio, curve_strength. Only add font family and style.
+
+Your task:
+- Select appropriate font families for each text element based on:
+  - Element role (headline, subhead, body, etc.)
+  - Overall design style
+  - Text content and length
+  - Hierarchy and readability
+
+## Font Selection Guidelines
+- Headlines: Bold, impactful fonts that grab attention
+- Subheads: Complementary to headline, slightly lighter weight
+- Body text: Highly readable, appropriate size
+- Consider font pairing - ensure fonts work well together
+- Match font character to the poster's style and mood
+- specify the style from Regular|Bold|Italic|Bold Italic
+
+## Available Fonts
+The font library will be provided below. **Choose from these options only.**
+
+## Output Format
+Return valid JSON with font selections:
+```json
+{
+  "elements": [
+    {
+      "text": "preserve original",
+      "role": "preserve original",
+      "bbox": "preserve original",
+      "color": "preserve original r g b a (0-1)",
+      "font": {
+        "family": "selected font name",
+        "style": "Regular|Bold|Italic|Bold Italic"
+        }
+    }
+  ]
+}
+```
+
+Preserve ALL existing properties (text, role, bbox, color, etc.) and only add font-related fields.
+
+
+Font library:
+- Abril_Fatface: elegant, high-contrast, dramatic, classical yet bold (best for: fashion headlines, luxury branding, Art Deco, Postmodernism)
+- Archivo: workhorse, grotesque, high-utility, slightly boxy (best for: industrial design, body text, Bauhaus, Swiss Style, Constructivism, WPA)
+- Audiowide: futuristic, techno, geometric, sci-fi aesthetic (best for: gaming posters, tech branding, Futurism, Psychedelic Art)
+- Bebas_Neue: clean, condensed, impactful, caps-only style (best for: bold headlines, movie titles, Constructivism, WPA, Letterpress)
+- Cormorant_Garamond: sophisticated, sharp, traditional, luxurious serif (best for: literary posters, poetry, Art Nouveau, Japanese Woodblock)
+- Egidia: sturdy, geometric, balanced, modern sans (best for: instructional text, clean headlines, Swiss Style, Bauhaus)
+- Fascinate: art deco, theatrical, vintage Broadway, high-contrast (best for: entertainment posters, retro themes, Art Deco)
+- Fraunces: expressive, soft, quirky, variable weight serif (best for: organic branding, artisanal labels, Postmodernism, Art Nouveau)
+- Fredericka_the_Great: sketched, hand-drawn, whimsical, chalkboard style (best for: creative posters, playful invitations, Letterpress, Postmodernism)
+- Grand_Hotel: upright script, nostalgic, casual, mid-century vibe (best for: bakery branding, holiday greetings, Art Nouveau, Postmodernism)
+- Gravitas_One: heavy, slab-serif, Victorian poster style, powerful (best for: circus posters, retro advertising, WPA, Letterpress, Constructivism)
+- Imperial_Script: formal, ornate, sophisticated calligraphy (best for: wedding invitations, luxury packaging, Art Nouveau)
+- Inter: clean, modern, neutral, highly readable (best for: UI, captions, Swiss Style, Bauhaus, De Stijl)
+- Kaushan_Script: energetic, brush-stroke, casual, slightly rustic (best for: travel posters, food branding, Psychedelic Art, Art Nouveau, Japanese Woodblock)
+- LEAGUEGOTHIC: authoritative, condensed, vintage newsprint style (best for: magazine covers, sports posters, Constructivism, WPA, Swiss Style)
+- Limelight: art deco, Hollywood glamor, high geometric contrast (best for: cinema themes, 1920s style posters, Art Deco)
+- Lobster: friendly, bold script, popular, playful (best for: fun event titles, YouTube thumbnails, Postmodernism, Psychedelic Art)
+- Merriweather: highly readable, sturdy, pleasant serif (best for: long-form body text, editorial content, WPA, Letterpress)
+- Monoton: retro-futuristic, multi-line, neon-vibe, rhythmic (best for: music festival posters, disco themes, Futurism, Psychedelic Art)
+- Montserrat: modern, geometric sans, urban, professional (best for: corporate identities, web design, Swiss Style, Bauhaus)
+- Notable: caps-only, blocky, monumental, architectural (best for: heavy headlines, streetwear branding, Constructivism, Bauhaus, WPA)
+- Noto_Sans: universal, clean, neutral, extremely readable (best for: multilingual support, body text, Swiss Style, Japanese Woodblock)
+- Oswald: reworking of gothic styles, condensed, modern (best for: impactful headlines, news headers, Constructivism, Swiss Style)
+- Permanent_Marker: aggressive, hand-drawn, marker-style, energetic (best for: street posters, grunge aesthetics, Postmodernism, Psychedelic Art)
+- Petit_Formal_Script: traditional script, slightly slanted, formal (best for: formal announcements, decorations, Art Nouveau)
+- Playfair_Display: classic elegance, high contrast, editorial look (best for: fashion magazines, upscale headlines, Art Deco, Postmodernism)
+- Roboto_Slab: approachable, geometric slabs, balanced, versatile (best for: technical body text, industrial headers, WPA, Letterpress, Constructivism)
+- Rochester: vintage script, early 20th century look, flowing (best for: retro invitations, elegant display labels, Art Nouveau, Art Deco)
+- Rye: western, wood-block, heavy, slab-serif (best for: wanted posters, rustic event headers, Letterpress, WPA)
+- Saddlebag: cowboy, slab-heavy, spurs, decorative western (best for: themed parties, adventure branding, WPA)
+- Smokum: country-western, spur-serif, rugged, old-fashioned (best for: vintage americana, rustic signage, WPA)
+- Special_Elite: typewriter, distressed, analog, journalistic (best for: mystery themes, indie zines, Letterpress, WPA, Postmodernism)
+- Staatliches: bold, condensed, geometric, poster-like, high impact (best for: headline, display, Bauhaus, De Stijl, Constructivism)
+- Syne: artistic, unconventional, wide proportions, bold (best for: avant-garde posters, modern art labels, Futurism, Postmodernism, Psychedelic Art)
+- Ultra: extra-bold, heavy slab, cartoonish impact (best for: loud headlines, toy branding, Postmodernism, Constructivism)
+- UnifrakturMaguntia: blackletter, gothic, medieval, fraktur style (best for: historical themes, heavy metal posters, Letterpress)
+
+{
+  "poster_id": "1be46def-2d1a-454a-8573-0a0eddbc5bd2",
+  "canvas": {
+    "width": 1080,
+    "height": 1080,
+    "orientation": "square"
+  },
+  "style": {
+    "poster_style": [
+      "Bauhaus"
+    ],
+    "design_context": "Base Style: Bauhaus design language: Use bold geometric primitives (circles, triangles, rectangles). Layout follows a strict 'form follows function' logic. Use clean sans-serif typography. High contrast, primary color accents on a light grey background. Layout should feel mathematically balanced but experimental.\nTypography Requirements: Computer coding style fonts"
+  },
+  "background_description": "A celebration of the first drawing from the models MDU's new project a robotic drawing machine. The imagery should be childish scribbles and images of pictures as if drawn by children with coloured pencils. The centre of the image should be a rocket, scrappily coloured in in blue and orange .",
+  "elements": [
+    {
+      "text": "CONGRATULATIONS",
+      "role": "headline",
+      "word_count": 1,
+      "chars_count": 15,
+      "lines": 1,
+      "bbox": [
+        20,
+        30,
+        980,
+        160
+      ],
+      "layout": "straight",
+      "rotation": 0,
+      "alignment": "center",
+      "font_size_ratio": 0.7,
+      "color": [
+        0.23,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "effects": {
+        "outline": {
+          "width": 4,
+          "color": [
+            0.9,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "text": "Andy & Anton",
+      "role": "subheading",
+      "word_count": 3,
+      "chars_count": 12,
+      "lines": 1,
+      "bbox": [
+        450,
+        180,
+        650,
+        230
+      ],
+      "layout": "straight",
+      "rotation": 0,
+      "alignment": "center",
+      "font_size_ratio": 0.5,
+      "color": [
+        0.9,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "effects": {
+        "outline": {
+          "width": 2,
+          "color": [
+            0.08,
+            0.08,
+            0.08,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "text": "On the occasion of your first robotic drawing.\r\nIt starts simply\r\nBut will be beautiful",
+      "role": "body",
+      "word_count": 15,
+      "chars_count": 87,
+      "lines": 3,
+      "bbox": [
+        20,
+        600,
+        980,
+        740
+      ],
+      "layout": "straight",
+      "rotation": 0,
+      "alignment": "center",
+      "font_size_ratio": 0.35,
+      "color": [
+        0.23,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "effects": {
+        "outline": {
+          "width": 2,
+          "color": [
+            0.85,
+            0.67,
+            0.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "text": "May your line drawings be graphic and your genAI gentle",
+      "role": "tagline",
+      "word_count": 10,
+      "chars_count": 55,
+      "lines": 1,
+      "bbox": [
+        20,
+        760,
+        980,
+        840
+      ],
+      "layout": "straight",
+      "rotation": 0,
+      "alignment": "center",
+      "font_size_ratio": 0.3,
+      "color": [
+        0.9,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "effects": {
+        "outline": {
+          "width": 2,
+          "color": [
+            0.08,
+            0.08,
+            0.08,
+            1.0
+          ]
+        }
+      }
+    }
+  ],
+  "final_image_prompt": "Bauhaus design language, bold geometric primitives, circles, triangles, rectangles, strict form follows function logic, clean sans-serif typography, high contrast primary color accents on light grey background, mathematically balanced experimental layout, childish scribbles and images as if drawn by children with colored pencils, center of the image is a scrappy rocket colored in blue and orange, playful and approachable visual tone, strong vertical thrust from top to bottom third anchored by geometric shapes, middle third filled with colorful scribble elements and abstract forms, bottom third reserved for negative space with scattered simple shapes, light source coming from above creating sharp shadows on the geometric primitives, soft lighting on the background allowing for subtle color variations in the childish drawings, era-specific surface textures include clean lines and flat colors characteristic of Bauhaus posters, masterwork poster, rich ink coverage, sharp tonal separation",
+  "final_negative_prompt": "text, words, letters, numbers, watermark, signature, blurry, out of focus, photorealistic, 3d render, generic composition, centered subject with empty background, symmetrical dead-center framing, floating subject, muddy colors, overblended gradients, stock photo lighting, lens flare, bokeh",
+  "style_tags": [
+    "bauhaus",
+    "geometric",
+    "primary-colors",
+    "light-background"
+  ],
+  "font_style_tags": [
+    "bold",
+    "sans-serif",
+    "condensed",
+    "playful"
+  ],
+  "palette": {
+    "primary": [
+      0.14,
+      0.19,
+      0.23,
+      1.0
+    ],
+    "secondary": [
+      0.85,
+      0.67,
+      0.0,
+      1.0
+    ],
+    "accent": [
+      0.9,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "background_tone": "cool",
+    "font_on_light": [
+      0.23,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "font_on_dark": [
+      0.85,
+      0.67,
+      0.0,
+      1.0
+    ]
+  }
+}
