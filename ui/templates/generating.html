@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}— Generating{% endblock %}
+{% block content %}
+
+<div class="page-label">Step 06 — Generation</div>
+<div class="page-title">Generating your poster…</div>
+<div class="page-desc">Your poster pipeline is running. This page will update automatically.</div>
+
+<div class="layout sidebar">
+  <div>
+    <!-- HTMX polls /status/{poster_id} every 30s, swaps this div on completion -->
+    <div id="status-panel"
+      hx-get="/status/{{ poster_id }}"
+      hx-trigger="every 30s"
+      hx-target="#status-panel"
+      hx-swap="outerHTML">
+      {% include "status_fragment.html" %}
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <div class="field-label">Job details</div>
+      <div class="summary-row"><span class="summary-key">Job ID</span><span class="summary-val" style="font-size:0.62rem; word-break:break-all;">{{ poster_id[:16] }}…</span></div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

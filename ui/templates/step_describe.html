@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}— Describe{% endblock %}
+{% block content %}
+
+{% include "progress.html" %}
+
+<div class="page-label">Step 01 — User Flow</div>
+<div class="page-title">Describe the Poster</div>
+<div class="page-desc">Tell us what you want. Describe the concept, mood, and purpose in your own words.</div>
+
+<form method="post" action="/step/style">
+  <div class="layout sidebar">
+    <div>
+      <div class="card">
+        <div class="field-label">Poster description</div>
+        <textarea name="description" rows="6" maxlength="500"
+          placeholder="e.g. A concert poster for an indie jazz trio performing at a rooftop venue in summer. Warm, atmospheric, late evening feel. Sophisticated but approachable.">{{ description or '' }}</textarea>
+        <div class="char-count">0 / 500</div>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="button" class="btn secondary" onclick="surpriseMe()">✦ Surprise me</button>
+          <button type="button" class="btn ghost" onclick="this.closest('form').querySelector('textarea').value=''">Clear</button>
+        </div>
+      </div>
+
+      <div style="margin: 1.5rem 0 0.75rem; font-size:0.6rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--rule); text-align:center;">Example prompts</div>
+
+      {% for example in [
+        "A minimalist product launch poster for a new tech device. Clean lines, dark background, single hero image.",
+        "Community fundraiser event poster. Friendly, colourful, suitable for families. Park setting.",
+        "Art exhibition opening night. Abstract and editorial. Black and white with one accent colour."
+      ] %}
+      <div class="card" style="border-style:dashed; background:transparent; padding:0.75rem; margin-bottom:0.5rem; cursor:pointer; font-size:0.72rem; color:var(--muted);"
+        onclick="document.querySelector('textarea[name=description]').value = this.dataset.text"
+        data-text="{{ example }}">
+        "{{ example }}"
+      </div>
+      {% endfor %}
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card highlight">
+        <div class="field-label">Tips</div>
+        <div style="font-size:0.68rem; line-height:1.8; color:var(--muted);">
+          ✦ Include the <strong>purpose</strong> and <strong>audience</strong><br>
+          ✦ Mention <strong>mood</strong> or atmosphere<br>
+          ✦ Note any key <strong>visual elements</strong><br>
+          ✦ Describe the <strong>setting</strong> if relevant<br>
+          ✦ Keep it to 2–4 sentences
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Your progress</div>
+        <div class="summary-row"><span class="summary-key">Description</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+        <div class="summary-row"><span class="summary-key">Style</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+        <div class="summary-row"><span class="summary-key">Size</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+        <div class="summary-row"><span class="summary-key">Text</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav-footer">
+    <span></span>
+    <button type="submit" class="btn primary">Next: Choose Style →</button>
+  </div>
+</form>
+
+<script>
+const examples = [
+  "A concert poster for an indie jazz trio performing at a rooftop venue in summer. Warm, atmospheric, late evening feel. Sophisticated but approachable.",
+  "A minimalist product launch poster for a new tech device. Clean lines, dark background, single hero image.",
+  "Community fundraiser event poster. Friendly, colourful, suitable for families. Park setting.",
+  "Art exhibition opening night. Abstract and editorial. Black and white with one accent colour.",
+];
+function surpriseMe() {
+  const ta = document.querySelector('textarea[name=description]');
+  ta.value = examples[Math.floor(Math.random() * examples.length)];
+}
+document.querySelector('textarea').addEventListener('input', function() {
+  this.nextElementSibling.textContent = this.value.length + ' / 500';
+});
+</script>
+{% endblock %}

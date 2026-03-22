@@ -1,0 +1,60 @@
+PROMPT="""
+Analyze this letterpress poster and extract layout + style metadata.
+
+STEP 1 — Poster-level metadata:
+Return a "poster_style" object with:
+- primary_style: short label from: Bauhaus | Swiss Style | Constructivism | Art Deco | Art Nouveau | Brutalism | Memphis Group | De Stijl | Psychedelic Art | Futurism | Surrealism | Minimalism | Modernism | Postmodernism | WPA | Soviet propaganda | Polish School | Czech film | Hatch Show Print letterpress | French Belle Époque | Japanese minimalist film | Japanese woodblock | 1960s rock concert| 1980s New Wave | Punk zine | Cuban revolutionary| Chinese Cultural Revolution | Mid-century American advertising | Contemporary A24-style film | Pop Art
+- era_reference: approximate era if visually implied (e.g., 1920s, 1960s, modern, contemporary)
+
+STEP 2 — Extract all text elements.
+For each text element, provide:
+- text: exact text content
+- role: headline, subheading, body, header, footer, annotation
+- bbox: bounding box [x1, y1, x2, y2] normalized 0–1000
+- rotation: rotation angle in degrees (0 if not rotated, positive = counterclockwise)
+- layout: one of these types:
+  * "straight" - normal horizontal text
+  * "curved_up" - text curves upward like a smile
+  * "curved_down" - text curves downward like a rainbow
+  * "circle" - text follows a complete circular path
+  * "wavy" - text follows a sine wave pattern
+  * "vertical" - text flows vertically (top-to-bottom or bottom-to-top)
+
+- curve_strength: (optional, only if layout is curved_up/curved_down/circle/wavy)
+  * "subtle" (default) - gentle curve
+  * "medium" - moderate curve
+  * "strong" - dramatic curve
+
+IMPORTANT RULES:
+- If a headline is wrapped across multiple lines, output each line separately
+- For curved or wavy text, the bbox should encompass the entire curved region
+- For rotated text, specify the rotation angle AND keep layout="straight"
+- For vertical text, include rotation if the flow is bottom-to-top
+- Curved text typically appears in: brand logos, circular badges, decorative headers, Art Nouveau flourishes
+
+Return JSON in this exact structure:
+{
+  "poster_style": {
+    "primary_style": "Art Nouveau",
+    "era_reference": "1910s"
+  },
+  "elements": [
+    {
+      "text": "GRAND OPENING",
+      "role": "headline",
+      "bbox": [100, 50, 900, 200],
+      "rotation": 0,
+      "layout": "straight"
+    },
+    {
+      "text": "PREMIUM QUALITY",
+      "role": "subheading",
+      "bbox": [200, 250, 800, 350],
+      "rotation": 0,
+      "layout": "curved_up",
+      "curve_strength": "medium"
+    }
+  ]
+}
+
+Output only valid JSON."""

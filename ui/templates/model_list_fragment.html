@@ -1,0 +1,28 @@
+{% for model_id, model in models.items() %}
+<div style="display:flex; align-items:center; padding:0.75rem 0; border-bottom:1px solid var(--rule); gap:0.75rem; font-size:0.72rem;">
+  <span class="status-dot {{ model.status }}"></span>
+  <span style="flex:1; font-weight:500;">{{ model.name }}</span>
+  <span style="color:var(--muted); font-size:0.63rem; flex:1;">
+    {% if model.status == 'error' %}
+      <span style="color:var(--error);">Error</span>
+    {% elif model.status == 'running' %}
+      Up {{ model.uptime }} · {{ model.version }}
+    {% else %}
+      Stopped · {{ model.version }}
+    {% endif %}
+  </span>
+  <div style="display:flex; gap:0.4rem;">
+    {% if model.status == 'running' %}
+    <button class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem; color:var(--error); border-color:var(--error);"
+      hx-post="/admin/model/{{ model_id }}/stop"
+      hx-target="#model-list"
+      hx-swap="innerHTML">Stop</button>
+    {% else %}
+    <button class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem; color:var(--success); border-color:var(--success);"
+      hx-post="/admin/model/{{ model_id }}/start"
+      hx-target="#model-list"
+      hx-swap="innerHTML">Start</button>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}

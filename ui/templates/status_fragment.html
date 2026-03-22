@@ -1,0 +1,17 @@
+<div id="status-panel"
+  hx-get="/status/{{ poster_id }}"
+  hx-trigger="every 30s"
+  hx-target="#status-panel"
+  hx-swap="outerHTML">
+
+  <div class="card" style="text-align:center; padding:2.5rem 1.25rem;">
+    <div class="spinner"></div>
+    <div style="font-size:0.8rem; margin-bottom:0.5rem; font-weight:500;">
+      {% if status == 'queued' %}Queued — starting pipeline…
+      {% elif status == 'running' %}Pipeline running…
+      {% else %}Processing…
+      {% endif %}
+    </div>
+    <div style="font-size:0.65rem; color:var(--muted);">This page updates automatically every few seconds.</div>
+  </div>
+</div>

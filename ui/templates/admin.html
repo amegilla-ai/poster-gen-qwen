@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}— Admin{% endblock %}
+{% block content %}
+
+<div class="page-label">Admin Panel</div>
+<div class="page-title">Pipeline Control</div>
+<div class="page-desc">Manage model stages and test individual pipeline steps with a file input.</div>
+
+<div class="layout cols2" style="margin-bottom:1.5rem;">
+
+  <!-- MODEL STATUS -->
+  <div class="card">
+    <div class="field-label">Model status</div>
+    <div id="model-list">
+      {% include "model_list_fragment.html" %}
+    </div>
+    <hr>
+    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+      <button class="btn ghost" style="font-size:0.65rem;"
+        hx-post="/admin/model/all/start"
+        hx-target="#model-list"
+        hx-swap="innerHTML">Start all</button>
+      <button class="btn ghost" style="font-size:0.65rem;"
+        hx-post="/admin/model/all/stop"
+        hx-target="#model-list"
+        hx-swap="innerHTML">Stop all</button>
+      <button class="btn ghost" style="font-size:0.65rem; margin-left:auto;"
+        hx-get="/admin/log"
+        hx-target="#log-panel"
+        hx-swap="innerHTML">↻ Refresh log</button>
+    </div>
+  </div>
+
+  <!-- STAGE TESTER -->
+  <div>
+    <div class="card" style="margin-bottom:1rem;">
+      <div class="field-label">Stage tester</div>
+      <div class="field-hint">Select a stage and upload a test input file to run it in isolation.</div>
+
+      <form hx-post="/admin/test-stage"
+        hx-target="#stage-output"
+        hx-swap="innerHTML"
+        hx-encoding="multipart/form-data">
+
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Pipeline stage</div>
+        <select name="stage_id" style="margin-bottom:0.75rem;">
+          {% for stage_id, model in models.items() %}
+          <option value="{{ stage_id }}">{{ stage_id }} — {{ model.name }}</option>
+          {% endfor %}
+        </select>
+
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Input file</div>
+        <div class="file-drop" onclick="this.querySelector('input').click()">
+          <div style="font-size:1.2rem; margin-bottom:0.4rem; opacity:0.4;">⬆</div>
+          Drop file here or <u>click to browse</u>
+          <div style="font-size:0.6rem; opacity:0.6; margin-top:0.25rem;">JSON, PNG, JPG — max 50MB</div>
+          <input type="file" name="file" style="display:none;" accept=".json,.png,.jpg,.jpeg"
+            onchange="this.closest('.file-drop').querySelector('div:last-of-type').textContent = this.files[0]?.name || ''">
+        </div>
+
+        <div style="margin-top:0.75rem;">
+          <button type="submit" class="btn primary">▶ Run stage
+            <span class="htmx-indicator" style="font-size:0.65rem; margin-left:0.4rem;">…</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card" id="stage-output">
+      <div class="field-label">Stage output</div>
+      <div style="background:var(--cream); border:1px solid var(--rule); border-radius:3px;
+        height:80px; display:flex; align-items:center; justify-content:center;
+        font-size:0.65rem; color:var(--muted);">
+        Output will appear here after running a stage.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- LOG -->
+<div class="card">
+  <div class="field-label">Log output</div>
+  <div id="log-panel">
+    {% include "log_fragment.html" %}
+  </div>
+  <div style="display:flex; gap:0.5rem; margin-top:0.75rem; flex-wrap:wrap;">
+    <button class="btn ghost" style="font-size:0.65rem;"
+      hx-get="/admin/log"
+      hx-target="#log-panel"
+      hx-swap="innerHTML">↻ Refresh</button>
+    <button class="btn ghost" style="font-size:0.65rem;"
+      hx-get="/admin/log"
+      hx-target="#log-panel"
+      hx-swap="innerHTML"
+      hx-trigger="every 30s">Auto-refresh on</button>
+    <button class="btn danger" style="font-size:0.65rem; margin-left:auto;"
+      hx-post="/admin/log/clear"
+      hx-target="#log-panel"
+      hx-swap="innerHTML">✕ Clear log</button>
+  </div>
+</div>
+
+{% endblock %}

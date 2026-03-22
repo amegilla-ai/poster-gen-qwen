@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}— Size{% endblock %}
+{% block content %}
+{% set active_step = 3 %}
+{% include "progress.html" %}
+
+<div class="page-label">Step 03 — User Flow</div>
+<div class="page-title">Choose a Size</div>
+<div class="page-desc">Select the format and dimensions of your poster.</div>
+
+<form method="post" action="/step/text">
+  <input type="hidden" name="description" value="{{ description }}">
+  {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
+  <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+
+  <div class="card" style="margin-bottom:1.25rem;">
+    <div class="field-label">Preset sizes</div>
+    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:0.75rem;">
+      {% for preset in size_presets %}
+      <label style="cursor:pointer;">
+        <input type="radio" name="size_name" value="{{ preset.name }}"
+          {% if (size_name == preset.name) or (loop.index == 2 and not size_name) %}checked{% endif %}
+          style="display:none;" onchange="clearCustom()">
+        <div class="size-card" style="border:1.5px solid var(--rule); border-radius:4px; padding:0.75rem 0.5rem;
+          text-align:center; background:white; transition:all 0.15s;">
+          {% if preset.orientation == 'landscape' %}
+            <div style="width:52px; height:36px; background:var(--cream); border:1px solid var(--rule); margin:0 auto 0.5rem;"></div>
+          {% elif preset.orientation == 'square' %}
+            <div style="width:44px; height:44px; background:var(--cream); border:1px solid var(--rule); margin:0 auto 0.5rem;"></div>
+          {% else %}
+            <div style="width:36px; height:52px; background:var(--cream); border:1px solid var(--rule); margin:0 auto 0.5rem;"></div>
+          {% endif %}
+          <div style="font-size:0.68rem; font-weight:500;">{{ preset.name }}</div>
+          <div style="font-size:0.57rem; color:var(--muted); margin-top:0.15rem;">
+            {{ preset.width }} × {{ preset.height }} px
+          </div>
+        </div>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="annotation">Dimensions are in pixels at 300dpi. Orientation is inferred from width vs height.</div>
+  </div>
+
+  <div class="card" style="margin-bottom:1.25rem;">
+    <div class="field-label">Custom dimensions (px)</div>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+      <div>
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Width</div>
+        <input type="number" name="custom_width" id="custom_width" style="width:130px; margin:0;"
+          placeholder="e.g. 3508" value="{{ custom_width or '' }}" oninput="onCustomInput()">
+      </div>
+      <div style="color:var(--rule); margin-top:1rem;">×</div>
+      <div>
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Height</div>
+        <input type="number" name="custom_height" id="custom_height" style="width:130px; margin:0;"
+          placeholder="e.g. 4961" value="{{ custom_height or '' }}" oninput="onCustomInput()">
+      </div>
+    </div>
+    <div class="annotation" style="margin-top:0.75rem;">Entering custom dimensions deselects the preset.</div>
+  </div>
+
+  <div class="nav-footer">
+    <button type="button" class="btn ghost" onclick="history.back()">← Back</button>
+    <button type="submit" class="btn primary">Next: Write Text →</button>
+  </div>
+</form>
+
+<script>
+function onCustomInput() {
+  document.querySelectorAll('input[name=size_name]').forEach(r => r.checked = false);
+  updateCards();
+}
+function clearCustom() {
+  document.getElementById('custom_width').value = '';
+  document.getElementById('custom_height').value = '';
+  updateCards();
+}
+function updateCards() {
+  document.querySelectorAll('input[name=size_name]').forEach(radio => {
+    const card = radio.nextElementSibling;
+    if (radio.checked) {
+      card.style.border = '2px solid var(--accent)';
+      card.style.background = '#e8f2ff';
+    } else {
+      card.style.border = '1.5px solid var(--rule)';
+      card.style.background = 'white';
+    }
+  });
+}
+document.querySelectorAll('input[name=size_name]').forEach(r => r.addEventListener('change', updateCards));
+updateCards();
+</script>
+{% endblock %}

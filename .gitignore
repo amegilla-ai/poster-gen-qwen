@@ -1,0 +1,9 @@
+/fonts/font_dir
+/__pycache__
+/rendered
+*__pycache__*
+/posters-completed
+/poster-images
+/archive
+*.json
+/backups

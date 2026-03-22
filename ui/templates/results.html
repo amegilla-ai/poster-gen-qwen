@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}— Results{% endblock %}
+{% block content %}
+
+<div class="page-label">Step 07 — Results</div>
+<div class="page-title">Your Poster{{ "s" if num_variants > 1 else "" }}</div>
+<div class="page-desc">Generation complete. Download your poster{{ "s" if num_variants > 1 else "" }} or start again.</div>
+
+{% if num_variants > 1 %}
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:1rem; margin-bottom:1.5rem;">
+  {% for i in range(num_variants) %}
+  <div style="border:1.5px solid var(--rule); border-radius:4px; overflow:hidden;">
+    <div style="aspect-ratio:2/3; background:#f5f5f5; display:flex; align-items:center; justify-content:center;">
+      <img src="/posters/{{ poster_id }}_v{{ i }}.png" style="width:100%;height:100%;object-fit:contain;" alt="Variant {{ i + 1 }}">
+    </div>
+    <div style="display:flex; border-top:1.5px solid var(--rule);">
+      <a href="/download/{{ poster_id }}/{{ i }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; font-size:0.65rem;">⬇ Variant {{ i + 1 }}</a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="layout sidebar">
+  <div>
+    <div style="border:1.5px solid var(--rule); border-radius:4px; overflow:hidden; margin-bottom:1rem;">
+      <div style="aspect-ratio:2/3; background:#f5f5f5; display:flex; align-items:center; justify-content:center;">
+        <img src="/posters/{{ poster_id }}.png" style="width:100%;height:100%;object-fit:contain;" alt="Generated poster">
+      </div>
+      <div style="display:flex; border-top:1.5px solid var(--rule);">
+        <a href="/download/{{ poster_id }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; border-right:1px solid var(--rule); font-size:0.65rem;">⬇ Download PNG</a>
+        <a href="/" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; font-size:0.65rem;">+ New</a>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex; flex-direction:column; gap:1rem;">
+    <div class="card">
+      <div class="field-label">Actions</div>
+      <div style="display:flex; flex-direction:column; gap:0.5rem;">
+        <a href="/download/{{ poster_id }}" class="btn primary full">⬇ Download poster</a>
+        <a href="/" class="btn secondary full">+ Start new poster</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div style="display:flex; gap:0.5rem; margin-bottom:1rem;">
+  <a href="/" class="btn secondary">+ Start new poster</a>
+</div>
+
+<div class="card highlight">
+  <div class="field-label">Poster JSON</div>
+  <pre style="font-size:0.58rem; max-height:200px; overflow-y:auto;">{{ poster_json }}</pre>
+</div>
+
+{% endblock %}

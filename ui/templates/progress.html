@@ -1,0 +1,17 @@
+{# Include this at the top of each step template.
+   Set `active_step` (1-4) in the route context, or detect from template name. #}
+{% set steps = ["Describe", "Style", "Size", "Text"] %}
+{% set current = active_step | default(1) %}
+
+<div class="progress" style="margin-bottom:2rem;">
+  {% for step in steps %}
+    {% set i = loop.index %}
+    <div class="progress-step {% if i < current %}done{% elif i == current %}active{% endif %}">
+      <div class="dot">{% if i < current %}✓{% else %}{{ i }}{% endif %}</div>
+      {{ step }}
+    </div>
+    {% if not loop.last %}
+    <div class="progress-line {% if i < current %}done{% endif %}"></div>
+    {% endif %}
+  {% endfor %}
+</div>

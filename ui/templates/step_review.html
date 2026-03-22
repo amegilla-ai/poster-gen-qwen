@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}— Review{% endblock %}
+{% block content %}
+
+<div class="page-label">Step 05 — Review</div>
+<div class="page-title">Review & Generate</div>
+<div class="page-desc">Check everything looks right, then generate.</div>
+
+<form method="post" action="/generate">
+  <input type="hidden" name="description"       value="{{ description }}">
+  {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
+  <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+  <input type="hidden" name="size_name"         value="{{ size_name }}">
+  <input type="hidden" name="custom_width"      value="{{ custom_width }}">
+  <input type="hidden" name="custom_height"     value="{{ custom_height }}">
+  <input type="hidden" name="headline"          value="{{ headline }}">
+  <input type="hidden" name="subheading"        value="{{ subheading }}">
+  <input type="hidden" name="body"              value="{{ body }}">
+  <input type="hidden" name="tagline"           value="{{ tagline }}">
+  <input type="hidden" name="text_style"        value="{{ text_style }}">
+
+  <div class="layout sidebar">
+    <div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="field-label">Summary</div>
+        {% macro row(key, val) %}{% if val %}<div class="summary-row"><span class="summary-key">{{ key }}</span><span class="summary-val">{{ val }}</span></div>{% endif %}{% endmacro %}
+        {{ row("Description", description[:90] + "…" if description|length > 90 else description) }}
+        <div class="summary-row"><span class="summary-key">Styles</span><span class="summary-val">{% for s in styles %}<span class="tag">{{ s }}</span>{% endfor %}{% if not styles %}<span style="color:var(--rule);">—</span>{% endif %}</span></div>
+        {{ row("Size", size_name + (" (custom)" if custom_width else "")) }}
+        {{ row("Headline", headline) }}
+        {{ row("Subheading", subheading) }}
+        {{ row("Body", body[:60] + "…" if body|length > 60 else body) }}
+        {{ row("Tagline", tagline) }}
+        {{ row("Text style", text_style[:70] + "…" if text_style|length > 70 else text_style) }}
+        <div style="text-align:right; margin-top:0.75rem;">
+          <a href="/" class="btn ghost" style="font-size:0.65rem;">Edit inputs</a>
+        </div>
+      </div>
+
+      <div class="card highlight">
+        <div class="field-label">Generated JSON</div>
+        <pre style="font-size:0.62rem; max-height:220px; overflow-y:auto;">{{ poster_json }}</pre>
+        <div class="annotation">This is the exact payload sent to your generation pipeline.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card accent-card">
+        <button type="submit" class="btn large full white">✦ Generate Poster</button>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Poster ID</div>
+        <div style="font-size:0.65rem; color:var(--muted); word-break:break-all;">{{ poster_id }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label for="pipeline_type">Generation Pipeline</label>
+    <select name="pipeline_type" id="pipeline_type">
+      <option value="standard">Standard (Predict → Render)</option>
+      <option value="postrender">Post-Render AI Refinement ⭐</option>
+    </select>
+    <small>Post-Render uses visual AI critique after rendering for improved layout and typography.</small>
+  </div>
+
+  <div class="form-group">
+    <label for="num_variants">Number of Variants</label>
+    <select name="num_variants" id="num_variants">
+      <option value="1">1 — Single poster</option>
+      <option value="2">2 — Two variants</option>
+      <option value="3" selected>3 — Three variants</option>
+      <option value="4">4 — Four variants</option>
+    </select>
+    <small>Multiple variants explore divergent creative directions in parallel.</small>
+  </div>
+
+  <div class="nav-footer">
+    <button type="button" class="btn ghost" onclick="history.back()">← Back</button>
+  </div>
+</form>
+
+{% endblock %}

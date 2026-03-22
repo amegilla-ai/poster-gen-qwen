@@ -1,0 +1,11 @@
+<div class="log-window">
+  {% for line in log %}
+    {% if 'ERROR' in line %}
+      <div><span class="log-err">{{ line }}</span></div>
+    {% else %}
+      <div><span class="log-info">{{ line }}</span></div>
+    {% endif %}
+  {% else %}
+    <div style="color:#3a5a7a;">— Log is empty —</div>
+  {% endfor %}
+</div>

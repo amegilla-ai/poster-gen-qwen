@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}— Style{% endblock %}
+{% block content %}
+{% set active_step = 2 %}
+{% include "progress.html" %}
+
+<div class="page-label">Step 02 — User Flow</div>
+<div class="page-title">Select a Style</div>
+<div class="page-desc">Choose one or more visual styles to guide the aesthetic of your poster.</div>
+
+<!-- Pass description forward as hidden field -->
+<form method="post" action="/step/size">
+  <input type="hidden" name="description" value="{{ description }}">
+
+  <!-- Full-width custom style description -->
+  <div class="card" style="margin-bottom:1.25rem;">
+    <div class="field-label">Describe a style <span style="font-weight:300; text-transform:none; letter-spacing:0; font-size:0.6rem; color:var(--rule);">optional</span></div>
+    <textarea name="custom_style_desc" maxlength="200" rows="2"
+      style="margin-bottom:0.25rem;"
+      placeholder="e.g. Dark background, neon accents, 80s sci-fi feel. Or: Warm earthy tones, hand-lettered, artisan market vibes.">{{ custom_style_desc or '' }}</textarea>
+    <div class="char-count">{{ (custom_style_desc or '')|length }} / 200</div>
+    <div class="field-hint" style="margin-bottom:0;">Describe any style in your own words. Combined with the selections below and passed to the model.</div>
+  </div>
+
+  <div class="layout sidebar">
+    <div>
+      <div class="card">
+        <div class="field-label">Choose one or more styles</div>
+        <div style="display:grid; grid-template-columns: repeat(4,1fr); gap:0.75rem; margin-bottom:1rem;">
+
+          {% for style in styles_config %}
+          <label style="cursor:pointer;">
+            <input type="checkbox" name="styles" value="{{ style.name }}"
+              {% if styles and style.name in styles %}checked{% endif %}
+              style="display:none;" onchange="updateSelected()">
+            <div class="style-card" id="card-{{ loop.index }}"
+              style="border:1.5px solid var(--rule); border-radius:4px; overflow:hidden; position:relative; transition:border-color 0.15s;">
+              {% if style.image %}
+                {# Real poster image — shown when image path is set in STYLES #}
+                <div style="aspect-ratio:2/3; overflow:hidden;">
+                  <img src="{{ style.image }}" alt="{{ style.name }}"
+                    style="width:100%; height:100%; object-fit:cover; display:block;">
+                </div>
+              {% else %}
+                {# Placeholder shown until a real image is added #}
+                <div style="aspect-ratio:2/3; background:{{ style.bg }}; color:{{ style.color }};
+                  display:flex; flex-direction:column; align-items:center; justify-content:center;
+                  gap:0.4rem; padding:0.5rem; text-align:center; font-size:0.55rem;
+                  letter-spacing:0.06em; text-transform:uppercase;">
+                  <div style="width:60%; height:2px; background:currentColor; opacity:0.3;"></div>
+                  <div style="font-size:0.9rem; font-weight:700; opacity:0.8; letter-spacing:0.02em;">{{ style.icon }}</div>
+                  <div style="width:40%; height:1px; background:currentColor; opacity:0.2;"></div>
+                  <div style="opacity:0.5; font-size:0.48rem;">{{ style.sub }}</div>
+                </div>
+              {% endif %}
+              <div style="padding:0.4rem 0.5rem; font-size:0.62rem; background:white;
+                border-top:1px solid var(--rule); text-align:center;">{{ style.name }}</div>
+              <div class="check-badge" style="display:none; position:absolute; top:6px; right:6px;
+                background:var(--accent); color:white; width:18px; height:18px;
+                border-radius:50%; font-size:0.6rem; align-items:center; justify-content:center;">✓</div>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="annotation">Multiple styles can be selected. These guide the visual mood of generation.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card highlight">
+        <div class="field-label">Selected styles</div>
+        <div id="selected-tags" style="min-height:2rem;">
+          {% if styles %}
+            {% for s in styles %}<span class="tag">{{ s }}</span>{% endfor %}
+          {% else %}
+            <span style="font-size:0.65rem; color:var(--rule);">None selected</span>
+          {% endif %}
+        </div>
+        <div style="font-size:0.65rem; color:var(--muted); margin-top:0.75rem; line-height:1.5;">
+          Selected styles influence composition, colour palette, and typographic treatment.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Your progress</div>
+        <div class="summary-row"><span class="summary-key">Description</span>
+          <span class="summary-val" style="color:{% if description %}var(--success){% else %}var(--rule){% endif %};">
+            {% if description %}✓ added{% else %}—{% endif %}
+          </span></div>
+        <div class="summary-row"><span class="summary-key">Style</span>
+          <span class="summary-val" id="progress-style" style="color:var(--rule);">—</span></div>
+        <div class="summary-row"><span class="summary-key">Size</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+        <div class="summary-row"><span class="summary-key">Text</span><span class="summary-val" style="color:var(--rule);">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav-footer">
+    <a href="/" class="btn ghost">← Back</a>
+    <button type="submit" class="btn primary">Next: Choose Size →</button>
+  </div>
+</form>
+
+<script>
+function updateSelected() {
+  const checked = [...document.querySelectorAll('input[name=styles]:checked')].map(i => i.value);
+  const tagsEl = document.getElementById('selected-tags');
+  const progressEl = document.getElementById('progress-style');
+
+  if (checked.length === 0) {
+    tagsEl.innerHTML = '<span style="font-size:0.65rem; color:var(--rule);">None selected</span>';
+    progressEl.textContent = '—';
+    progressEl.style.color = 'var(--rule)';
+  } else {
+    tagsEl.innerHTML = checked.map(s => `<span class="tag">${s}</span>`).join('');
+    progressEl.textContent = `✓ ${checked.length} selected`;
+    progressEl.style.color = 'var(--success)';
+  }
+
+  document.querySelectorAll('input[name=styles]').forEach(input => {
+    const card = input.nextElementSibling;
+    const badge = card.querySelector('.check-badge');
+    if (input.checked) {
+      card.style.border = '2px solid var(--accent)';
+      badge.style.display = 'flex';
+    } else {
+      card.style.border = '1.5px solid var(--rule)';
+      badge.style.display = 'none';
+    }
+  });
+}
+// Init on load
+updateSelected();
+
+// Char count for custom style desc
+const csd = document.querySelector('textarea[name=custom_style_desc]');
+if (csd) {
+  csd.addEventListener('input', function() {
+    this.nextElementSibling.textContent = this.value.length + ' / 200';
+  });
+}
+</script>
+{% endblock %}

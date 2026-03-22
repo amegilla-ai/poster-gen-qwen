@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}— Text{% endblock %}
+{% block content %}
+{% set active_step = 4 %}
+{% include "progress.html" %}
+
+<div class="page-label">Step 04 — User Flow</div>
+<div class="page-title">Write the Poster Text</div>
+<div class="page-desc">Enter the copy that will appear on your poster, and describe the typographic style.</div>
+
+<form method="post" action="/step/review">
+  <input type="hidden" name="description" value="{{ description }}">
+  {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
+  <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+  <input type="hidden" name="size_name" value="{{ size_name }}">
+  <input type="hidden" name="custom_width" value="{{ custom_width }}">
+  <input type="hidden" name="custom_height" value="{{ custom_height }}">
+
+  <div class="layout sidebar">
+    <div>
+      <div class="card">
+
+        <div class="field-label">Headline <span class="field-required">*required</span></div>
+        <input type="text" name="headline" maxlength="60" value="{{ headline or '' }}"
+          placeholder="e.g. The Coastal Trio" oninput="updatePreview()">
+        <div class="char-count">{{ (headline or '')|length }} / 60</div>
+
+        <div class="field-label">Subheading</div>
+        <input type="text" name="subheading" maxlength="100" value="{{ subheading or '' }}"
+          placeholder="e.g. Live on the rooftop at The Maritime Hotel" oninput="updatePreview()">
+        <div class="char-count">{{ (subheading or '')|length }} / 100</div>
+
+        <div class="field-label">Body / Supporting text</div>
+        <textarea name="body" rows="3" maxlength="250"
+          placeholder="e.g. Saturday 12th July · Doors open 7pm" oninput="updatePreview()">{{ body or '' }}</textarea>
+        <div class="char-count">{{ (body or '')|length }} / 250</div>
+
+        <div class="field-label">Tagline / Call to action</div>
+        <input type="text" name="tagline" maxlength="80" value="{{ tagline or '' }}"
+          placeholder="e.g. Tickets at the door — free entry before 8pm" oninput="updatePreview()">
+        <div class="char-count">{{ (tagline or '')|length }} / 80</div>
+
+        <hr>
+
+        <div class="field-label">Text style description</div>
+        <textarea name="text_style" rows="3" maxlength="200"
+          placeholder="e.g. Bold serif headline, clean sans-serif body. Elegant and modern — editorial magazine feel with a warm human touch.">{{ text_style or '' }}</textarea>
+        <div class="char-count">{{ (text_style or '')|length }} / 200</div>
+        <div class="field-hint">Describe the typographic mood in natural language — fonts, weight, spacing, character. Passed directly to the model.</div>
+
+        <div class="annotation">All fields optional except headline. Limits based on the selected poster size.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card dark">
+        <div class="field-label">Text preview</div>
+        <div id="prev-headline" style="font-family:'Fraunces',serif; font-size:1.1rem; font-weight:700; line-height:1.2; margin-bottom:0.3rem;">
+          {{ headline or 'Your headline' }}
+        </div>
+        <div id="prev-subheading" style="font-size:0.72rem; margin-bottom:0.5rem; opacity:0.75;">
+          {{ subheading or '' }}
+        </div>
+        <div id="prev-body" style="font-size:0.62rem; opacity:0.55; line-height:1.7; margin-bottom:0.5rem; white-space:pre-wrap;">{{ body or '' }}</div>
+        <div id="prev-tagline" style="font-size:0.58rem; opacity:0.4; border-top:1px solid #1e3a5a; padding-top:0.5rem; margin-top:0.5rem;">
+          {{ tagline or '' }}
+        </div>
+        <div class="annotation" style="border-color:#2a4a6a; color:#6090b0; margin-top:0.75rem;">
+          Approximate hierarchy only. Final layout set by generation.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Your progress</div>
+        <div class="summary-row"><span class="summary-key">Description</span>
+          <span class="summary-val" style="color:var(--success);">✓ added</span></div>
+        <div class="summary-row"><span class="summary-key">Style</span>
+          <span class="summary-val" style="color:{% if styles %}var(--success){% else %}var(--rule){% endif %};">
+            {% if styles %}✓ {{ styles|length }} selected{% else %}—{% endif %}
+          </span></div>
+        <div class="summary-row"><span class="summary-key">Size</span>
+          <span class="summary-val" style="color:var(--success);">✓ {{ size_name or 'A3' }}</span></div>
+        <div class="summary-row"><span class="summary-key">Text</span>
+          <span class="summary-val" id="progress-text" style="color:var(--rule);">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav-footer">
+    <button type="button" class="btn ghost" onclick="history.back()">← Back</button>
+    <button type="submit" class="btn primary">Review & Generate →</button>
+  </div>
+</form>
+
+<script>
+function updatePreview() {
+  const get = name => document.querySelector(`[name="${name}"]`).value;
+  document.getElementById('prev-headline').textContent    = get('headline')   || 'Your headline';
+  document.getElementById('prev-subheading').textContent = get('subheading')  || '';
+  document.getElementById('prev-body').textContent       = get('body')        || '';
+  document.getElementById('prev-tagline').textContent    = get('tagline')     || '';
+
+  // Update char counts
+  document.querySelectorAll('input[maxlength], textarea[maxlength]').forEach(el => {
+    const cc = el.nextElementSibling;
+    if (cc && cc.classList.contains('char-count')) {
+      cc.textContent = `${el.value.length} / ${el.getAttribute('maxlength')}`;
+    }
+  });
+
+  const hasText = get('headline').trim().length > 0;
+  const prog = document.getElementById('progress-text');
+  prog.textContent = hasText ? '✓ added' : '—';
+  prog.style.color = hasText ? 'var(--success)' : 'var(--rule)';
+}
+</script>
+{% endblock %}
