@@ -121,10 +121,11 @@ INSTRUCTIONS
      letterpress, japanese woodblock, art nouveau, psychedelic, futurism, propaganda poster.
 
 4. font_style_tags
-   - 2–4 lowercase tags describing typographic personality only.
-   - These describe font character, not the image.
-   - Valid examples: bold, geometric, condensed, serif, sans-serif, industrial,
-     playful, slab, grotesque, display, blackletter.
+   - A short typographic description (1–2 sentences) of the font personality
+     and character appropriate for this poster's style.
+   - Describe weight, contrast, structure, and mood — not specific font names.
+   - Example: "Bold high-contrast serif display face with decorative swashes and
+     tight tracking; clean condensed sans-serif for supporting text"
 
 5. palette
    - Must be cohesive, authentic to the named style, and serve the subject's mood.
@@ -146,7 +147,7 @@ OUTPUT FORMAT
   "final_image_prompt": "",
   "final_negative_prompt": "",
   "style_tags": [],
-  "font_style_tags": [],
+  "font_style_tags": "",
   "palette": {
     "primary": [0.0, 0.0, 0.0, 1.0],
     "secondary": [0.0, 0.0, 0.0, 1.0],
