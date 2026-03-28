@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}— Review Suggestions{% endblock %}
+{% block content %}
+
+<div class="page-label">Step 02 — Review Suggestions</div>
+<div class="page-title">Here's a draft</div>
+<div class="page-desc">Edit anything below, then continue. Not happy? Regenerate with a different take.</div>
+
+<!-- Regenerate form (separate, just re-submits the vibe) -->
+<form method="post" action="/step/vibe/generate" id="regen-form" style="display:none;">
+  <input type="hidden" name="vibe" value="{{ vibe | e }}">
+  <input type="hidden" name="size_name" value="{{ size_name }}">
+</form>
+
+<!-- Main form continues to review -->
+<form method="post" action="/step/review">
+  <input type="hidden" name="custom_style_desc" value="">
+  <input type="hidden" name="custom_width" value="">
+  <input type="hidden" name="custom_height" value="">
+  <input type="hidden" name="size_name" value="{{ size_name }}">
+  {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
+
+  <div class="layout sidebar">
+    <div>
+      <div class="card">
+        <div class="field-label">Description <span style="font-weight:300; text-transform:none; letter-spacing:0; font-size:0.6rem; color:var(--rule);">visual brief</span></div>
+        <textarea name="description" rows="4" maxlength="500">{{ description }}</textarea>
+        <div class="char-count" id="cc-desc">{{ description | length }} / 500</div>
+
+        <div class="field-label">Headline <span class="field-required">*</span></div>
+        <input type="text" name="headline" maxlength="60" value="{{ headline }}">
+        <div class="char-count" id="cc-headline">{{ headline | length }} / 60</div>
+
+        <div class="field-label">Subheading</div>
+        <input type="text" name="subheading" maxlength="100" value="{{ subheading }}">
+        <div class="char-count" id="cc-subheading">{{ subheading | length }} / 100</div>
+
+        <div class="field-label">Body</div>
+        <textarea name="body" rows="3" maxlength="250">{{ body }}</textarea>
+        <div class="char-count" id="cc-body">{{ body | length }} / 250</div>
+
+        <div class="field-label">Tagline</div>
+        <input type="text" name="tagline" maxlength="80" value="{{ tagline }}">
+        <div class="char-count" id="cc-tagline">{{ tagline | length }} / 80</div>
+
+        <hr>
+
+        <div class="field-label">Text style</div>
+        <textarea name="text_style" rows="2" maxlength="200">{{ text_style }}</textarea>
+        <div class="char-count" id="cc-textstyle">{{ text_style | length }} / 200</div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <div class="field-label">Suggested styles</div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:0.5rem;">
+          {% for style in styles_config %}
+          <label style="cursor:pointer; display:flex; align-items:center; gap:0.5rem; font-size:0.68rem;">
+            <input type="checkbox" name="styles" value="{{ style.name }}"
+              {% if style.name in styles %}checked{% endif %}>
+            {{ style.name }}
+          </label>
+          {% endfor %}
+        </div>
+        <div class="annotation" style="margin-top:0.75rem;">AI suggested: {% for s in styles %}<span class="tag">{{ s }}</span>{% endfor %}. You can change these.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card dark">
+        <div class="field-label">Text preview</div>
+        <div id="prev-headline" style="font-family:'Fraunces',serif; font-size:1.1rem; font-weight:700; line-height:1.2; margin-bottom:0.3rem;">
+          {{ headline or 'Your headline' }}
+        </div>
+        <div id="prev-subheading" style="font-size:0.72rem; margin-bottom:0.5rem; opacity:0.75;">{{ subheading }}</div>
+        <div id="prev-body" style="font-size:0.62rem; opacity:0.55; line-height:1.7; margin-bottom:0.5rem; white-space:pre-wrap;">{{ body }}</div>
+        <div id="prev-tagline" style="font-size:0.58rem; opacity:0.4; border-top:1px solid #1e3a5a; padding-top:0.5rem; margin-top:0.5rem;">{{ tagline }}</div>
+      </div>
+
+      <div class="card highlight">
+        <div class="field-label">Your vibe</div>
+        <div style="font-size:0.68rem; color:var(--muted); line-height:1.6; font-style:italic;">"{{ vibe }}"</div>
+      </div>
+
+      <button type="button" class="btn secondary full" onclick="document.getElementById('regen-form').submit()">
+        ↻ Regenerate suggestions
+      </button>
+
+      <button type="submit" class="btn primary full">Continue to review →</button>
+
+      <div style="text-align:center;">
+        <a href="/step/vibe" style="font-size:0.65rem; color:var(--muted); text-decoration:none;">← Back to vibe</a>
+      </div>
+    </div>
+  </div>
+</form>
+
+<script>
+function bindCharCount(name, id) {
+  const el = document.querySelector(`[name="${name}"]`);
+  const cc = document.getElementById(id);
+  if (!el || !cc) return;
+  el.addEventListener('input', () => {
+    cc.textContent = el.value.length + ' / ' + el.getAttribute('maxlength');
+  });
+}
+['description','headline','subheading','body','tagline','text_style'].forEach((n, i) => {
+  bindCharCount(n, ['cc-desc','cc-headline','cc-subheading','cc-body','cc-tagline','cc-textstyle'][i]);
+});
+
+function updatePreview() {
+  const get = n => document.querySelector(`[name="${n}"]`)?.value || '';
+  document.getElementById('prev-headline').textContent   = get('headline')   || 'Your headline';
+  document.getElementById('prev-subheading').textContent = get('subheading');
+  document.getElementById('prev-body').textContent       = get('body');
+  document.getElementById('prev-tagline').textContent    = get('tagline');
+}
+document.querySelectorAll('input[type=text], textarea').forEach(el => el.addEventListener('input', updatePreview));
+</script>
+{% endblock %}

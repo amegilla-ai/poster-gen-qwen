@@ -1,5 +1,5 @@
 # background_generator.py
-# Generate poster backgrounds using ComfyUI
+# Generate poster backgrounds — ComfyUI or diffusers backend (set IMAGE_BACKEND env var)
 
 import requests
 import time
@@ -14,11 +14,11 @@ class BackgroundGenerator:
         self.workflow_path = workflow_path
         self.execution_id = None
     
-    def submit_job(self, description, width=608, height=864, workflow_path=None):
+    def submit_job(self, description, width=608, height=864, workflow_path=None, negative_prompt=None):
         """Submit a job to ComfyUI with the given description and dimensions"""
         # Use the provided workflow path or default
         workflow_to_use = workflow_path if workflow_path else self.workflow_path
-               
+
         # Use the local image generator to set up and submit the job
         local_gen = localgen.FluxSchnellImageGen(
             workflow_path=workflow_to_use,
@@ -29,7 +29,8 @@ class BackgroundGenerator:
             prompt=description,
             width=width,
             height=height,
-            steps=5
+            steps=5,
+            negative_prompt=negative_prompt,
         )
 
         # Submit to ComfyUI
@@ -86,3 +87,17 @@ class BackgroundGenerator:
             requests.post(f"{self.comfyui_url}/interrupt")
         except:
             pass
+
+
+def make_background_generator(comfyui_url=None):
+    """Return the appropriate generator based on IMAGE_BACKEND env var.
+
+    IMAGE_BACKEND=comfyui  → BackgroundGenerator (default)
+    IMAGE_BACKEND=diffusers → DiffusersBackgroundGenerator
+    """
+    from utilities.config import IMAGE_BACKEND, COMFYUI_URL
+    backend = IMAGE_BACKEND
+    if backend == "diffusers":
+        from generation.background_generation_diffusers import DiffusersBackgroundGenerator
+        return DiffusersBackgroundGenerator()
+    return BackgroundGenerator(comfyui_url=comfyui_url or COMFYUI_URL)

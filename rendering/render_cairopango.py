@@ -279,7 +279,7 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
     Handles alignment via Pango.Alignment. Vertically centres within bbox.
     """
     effects = params.get("effects", {})
-    font_size_ratio = params.get("font_size_ratio", 0.8)
+    font_size_ratio = params.get("font_size_ratio", 1.0)
     alignment = params.get("alignment", "center")
     global_rotation = params.get("rotation", 0)
     requested_style = params.get("style")
@@ -361,7 +361,7 @@ def _draw_native_vertical(cr, text, font_entry, x, y, w, h, params):
     but stacked vertically rather than positioned by an engine.
     """
     effects = params.get("effects", {})
-    font_size_ratio = params.get("font_size_ratio", 0.8)
+    font_size_ratio = params.get("font_size_ratio", 1.0)
     spacing = params.get("spacing", 0)
     top_to_bottom = params.get("top_to_bottom", True)
     global_rotation = params.get("rotation", 0)
@@ -428,7 +428,7 @@ def _draw_exotic(cr, text, font_entry, x, y, w, h, params):
     individually at its computed position and rotation.
     """
     effects = params.get("effects", {})
-    font_size_ratio = params.get("font_size_ratio", 0.8)
+    font_size_ratio = params.get("font_size_ratio", 1.0)
     layout_type = params.get("layout", "straight")
     global_rotation = params.get("rotation", 0)
     requested_style = params.get("style")

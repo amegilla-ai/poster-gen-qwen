@@ -19,7 +19,7 @@ class DesignPredictor:
             max_tokens=DESIGN_MAX_TOKENS, presence_penalty=DESIGN_PRESENCE_PENALTY,
             **kwargs,
         )
-        return json.loads(response)
+        return self.client.parse_json_response(response)
 
 
 class LayoutPredictor:
@@ -30,7 +30,52 @@ class LayoutPredictor:
 
     def predict_layout(self, poster_json, design_data):
         from utilities.config import LAYOUT_TEMPERATURE, LAYOUT_TOP_P, LAYOUT_TOP_K, LAYOUT_MAX_TOKENS
-        combined = {"canvas": poster_json["canvas"], "design": design_data, "elements": poster_json["elements"]}
+
+        elements = poster_json.get("elements", [])
+
+        # Build metadata-only elements (no text — LoRA was not trained on actual copy)
+        meta_elements = [
+            {
+                "order": e.get("order", i),
+                "role": e.get("role", "body"),
+                "word_count": e.get("word_count", len(e.get("text", "").split())),
+                "chars_count": e.get("chars_count", len(e.get("text", ""))),
+                "lines": e.get("lines", 1),
+            }
+            for i, e in enumerate(elements)
+        ]
+
+        total_words = sum(e.get("word_count", 0) for e in meta_elements)
+        total_lines = sum(e.get("lines", 0) for e in meta_elements)
+        total_chars = sum(e.get("chars_count", 0) for e in meta_elements)
+
+        # Design block matching training format: style_tags, font_style_tags (string), palette
+        palette = design_data.get("palette", {})
+        design_block = {
+            "style_tags": design_data.get("style_tags", []),
+            "font_style_tags": design_data.get("font_style_tags", ""),
+            "palette": {
+                "primary": palette.get("primary", [0.0, 0.0, 0.0, 1.0]),
+                "secondary": palette.get("secondary", [1.0, 1.0, 1.0, 1.0]),
+                "accent": palette.get("accent", [0.5, 0.5, 0.5, 1.0]),
+                "background_tone": palette.get("background_tone", "neutral"),
+                "font_on_light": palette.get("font_on_light", [0.08, 0.08, 0.08, 1.0]),
+                "font_on_dark": palette.get("font_on_dark", [0.95, 0.95, 0.95, 1.0]),
+            },
+        }
+        # Ensure font_style_tags is a string (training data used strings, not lists)
+        if isinstance(design_block["font_style_tags"], list):
+            design_block["font_style_tags"] = "; ".join(design_block["font_style_tags"])
+
+        combined = {
+            "canvas": poster_json["canvas"],
+            "design": design_block,
+            "total_words": total_words,
+            "total_lines": total_lines,
+            "total_chars": total_chars,
+            "elements": meta_elements,
+        }
+
         prompt = (self.prompts_dir / "2_layout_prompt.txt").read_text(encoding="utf-8")
         user_message = prompt + "\n\nINPUT:\n" + json.dumps(combined, indent=2)
         response = self.client.generate(
@@ -38,7 +83,16 @@ class LayoutPredictor:
             temperature=LAYOUT_TEMPERATURE, top_p=LAYOUT_TOP_P, top_k=LAYOUT_TOP_K,
             max_tokens=LAYOUT_MAX_TOKENS,
         )
-        return json.loads(response)["elements"]
+        layout_elements = self.client.parse_json_response(response).get("elements", [])
+
+        # Re-insert text from original elements (matched by order)
+        text_by_order = {e.get("order", i): e.get("text", "") for i, e in enumerate(elements)}
+        for le in layout_elements:
+            order = le.get("order")
+            if order in text_by_order:
+                le["text"] = text_by_order[order]
+
+        return layout_elements
 
 
 def parse_response(response):
@@ -64,7 +118,7 @@ def parse_response(response):
         parsed = json.loads(sanitized)
 
     elements = None
-    for key in ("elements", "layers", "objects", "items", "layout"):
+    for key in ("elements", "layers", "objects", "items"):
         if key in parsed and isinstance(parsed[key], list):
             elements = parsed[key]
             break

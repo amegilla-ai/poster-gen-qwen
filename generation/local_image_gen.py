@@ -38,7 +38,7 @@ class FluxSchnellImageGen:
             logger.error(f"Error loading workflow: {e}")
             raise
 
-    def set_parameters(self, prompt, width, height, steps):
+    def set_parameters(self, prompt, width, height, steps, negative_prompt=None):
         # Update the workflow with the provided parameters
         # Based on the workflow structure:
         # For FluxSchnell.json (Flux1 Schnell):
@@ -102,7 +102,10 @@ class FluxSchnellImageGen:
                 
             # Update negative prompt (Flux2-Klein has a negative prompt node)
             if '75:67' in self.workflow:
-                self.workflow['75:67']['inputs']['text'] = "TEXT, WORDS, LETTERS, CHARACTERS, WRITING, SIGN, SYMBOL, LOGO, WATERMARK, COPYRIGHT, TRADEMARK, BRAND, NAME, SIGNATURE, SIGNAGE, LABEL, MARKING, INSCRIPTION, ENGRAVING, CARVING, ETCHING, SCRIBBLE, GRAFFITI"
+                base_negative = "text, words, letters, numbers, watermark, signature, writing, signs, labels"
+                self.workflow['75:67']['inputs']['text'] = (
+                    f"{negative_prompt}, {base_negative}" if negative_prompt else base_negative
+                )
                 
             # Update filename prefix
             if '9' in self.workflow:

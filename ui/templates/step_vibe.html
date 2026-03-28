@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}— Vibe{% endblock %}
+{% block content %}
+
+<div class="page-label">Step 01 — Quick Start</div>
+<div class="page-title">Describe your vibe</div>
+<div class="page-desc">Tell us what you're making in a few words. The AI will draft your poster copy for review.</div>
+
+<form method="post" action="/step/vibe/generate">
+  <div class="layout sidebar">
+    <div>
+      <div class="card">
+        <div class="field-label">What's the poster for?</div>
+        <textarea name="vibe" rows="5" maxlength="400"
+          placeholder="e.g. A summer jazz festival on the waterfront. Three nights, local artists, outdoor. Relaxed, warm, community feel. Mid July."></textarea>
+        <div class="char-count" id="vibe-count">0 / 400</div>
+        <div class="field-hint">Write freely — event, product, concept, mood, dates, anything. The more context you give, the better the suggestions.</div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <div class="field-label">Poster size</div>
+        <select name="size_name">
+          {% for preset in [
+            ("Instagram Portrait", "1080 × 1350"),
+            ("Instagram Story",    "1080 × 1920"),
+            ("Instagram Square",   "1080 × 1080"),
+            ("Digital Poster 2:3", "1200 × 1800"),
+            ("Digital Poster 9:16","1080 × 1920"),
+            ("Facebook Post",      "1200 × 630"),
+          ] %}
+          <option value="{{ preset[0] }}" {% if preset[0] == "Instagram Portrait" %}selected{% endif %}>
+            {{ preset[0] }} — {{ preset[1] }}
+          </option>
+          {% endfor %}
+        </select>
+        <div class="annotation">You can change this later.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card highlight">
+        <div class="field-label">How it works</div>
+        <div style="font-size:0.68rem; line-height:1.8; color:var(--muted);">
+          ✦ Describe your concept freely<br>
+          ✦ AI drafts headline, copy &amp; style<br>
+          ✦ Review and edit everything<br>
+          ✦ Regenerate if you don't like it<br>
+          ✦ Then generate your poster
+        </div>
+      </div>
+
+      <div class="card accent-card">
+        <button type="submit" class="btn large full white">✦ Generate suggestions</button>
+      </div>
+
+      <div style="text-align:center;">
+        <a href="/" style="font-size:0.65rem; color:var(--muted); text-decoration:none;">
+          ← Fill in the fields myself
+        </a>
+      </div>
+    </div>
+  </div>
+</form>
+
+<script>
+const ta = document.querySelector('textarea[name=vibe]');
+ta.addEventListener('input', function() {
+  document.getElementById('vibe-count').textContent = this.value.length + ' / 400';
+});
+</script>
+{% endblock %}

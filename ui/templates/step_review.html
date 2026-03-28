@@ -38,9 +38,12 @@
       </div>
 
       <div class="card highlight">
-        <div class="field-label">Generated JSON</div>
-        <pre style="font-size:0.62rem; max-height:220px; overflow-y:auto;">{{ poster_json }}</pre>
-        <div class="annotation">This is the exact payload sent to your generation pipeline.</div>
+        <div class="field-label" style="display:flex; justify-content:space-between; align-items:center;">
+          Pipeline JSON
+          <button type="button" class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.5rem;" onclick="toggleJson()">Show</button>
+        </div>
+        <pre id="poster-json" style="font-size:0.62rem; max-height:220px; overflow-y:auto; display:none;">{{ poster_json }}</pre>
+        <div class="annotation">Exact payload sent to the generation pipeline.</div>
       </div>
     </div>
 
@@ -50,35 +53,47 @@
       </div>
 
       <div class="card">
+        <div class="field-label">Generation options</div>
+        <div style="margin-bottom:0.75rem;">
+          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Pipeline</div>
+          <select name="pipeline_type" id="pipeline_type" style="width:100%;">
+            <option value="standard">Standard</option>
+            <option value="postrender">Post-Render AI Refinement ⭐</option>
+          </select>
+          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">Post-render uses visual AI critique after rendering.</div>
+        </div>
+        <div>
+          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Variants</div>
+          <select name="num_variants" id="num_variants" style="width:100%;">
+            <option value="1">1 — Single poster</option>
+            <option value="2">2 — Two variants</option>
+            <option value="3" selected>3 — Three variants</option>
+            <option value="4">4 — Four variants</option>
+          </select>
+          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">Variants explore divergent creative directions.</div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="field-label">Poster ID</div>
         <div style="font-size:0.65rem; color:var(--muted); word-break:break-all;">{{ poster_id }}</div>
       </div>
     </div>
   </div>
 
-  <div class="form-group">
-    <label for="pipeline_type">Generation Pipeline</label>
-    <select name="pipeline_type" id="pipeline_type">
-      <option value="standard">Standard (Predict → Render)</option>
-      <option value="postrender">Post-Render AI Refinement ⭐</option>
-    </select>
-    <small>Post-Render uses visual AI critique after rendering for improved layout and typography.</small>
-  </div>
-
-  <div class="form-group">
-    <label for="num_variants">Number of Variants</label>
-    <select name="num_variants" id="num_variants">
-      <option value="1">1 — Single poster</option>
-      <option value="2">2 — Two variants</option>
-      <option value="3" selected>3 — Three variants</option>
-      <option value="4">4 — Four variants</option>
-    </select>
-    <small>Multiple variants explore divergent creative directions in parallel.</small>
-  </div>
-
   <div class="nav-footer">
     <button type="button" class="btn ghost" onclick="history.back()">← Back</button>
   </div>
 </form>
+
+<script>
+function toggleJson() {
+  const pre = document.getElementById('poster-json');
+  const btn = event.target;
+  const visible = pre.style.display !== 'none';
+  pre.style.display = visible ? 'none' : 'block';
+  btn.textContent = visible ? 'Show' : 'Hide';
+}
+</script>
 
 {% endblock %}

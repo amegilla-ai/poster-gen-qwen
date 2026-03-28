@@ -1,7 +1,7 @@
 """Post-render refinement pipeline — render → VLM critique → adjust → re-render"""
 import json
-import base64
 from generation.pipeline import Pipeline
+from utilities.config import VLLM_BASE_MODEL
 from utilities.logging import log
 
 
@@ -12,24 +12,39 @@ class PipelinePostRender(Pipeline):
         from utilities.logging import log
         from concurrent.futures import ThreadPoolExecutor
 
+        self._stage("design")
         design = self._stage_design()
-        layout = self._stage_layout(design)
+
+        # Image gen (ComfyUI) ║ Layout (vLLM) in parallel — independent
+        self._stage("image_layout")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            img_f = pool.submit(self._stage_image_generation, {**self.poster_input, **design})
+            layout_f = pool.submit(self._stage_layout, design)
+            bg = img_f.result()
+            layout = layout_f.result()
+
         poster_data = {**self.poster_input, **design, **layout}
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            img_f = pool.submit(self._stage_image_generation, poster_data)
-            typo_f = pool.submit(self._stage_typography, poster_data)
-            bg = img_f.result()
-            typo = typo_f.result()
+        # VLM analyses background + layout, adjusts colors/bbox before font selection
+        self._stage("vlm")
+        vlm = self._stage_vlm_analysis(poster_data, bg)
+        merged = {**poster_data, "elements": vlm["elements"]}
+
+        # Typography uses VLM-adjusted layout
+        self._stage("typography")
+        typo = self._stage_typography(merged)
 
         # Initial render
+        self._stage("rendering")
         text_layer = self._stage_rendering(typo)
         draft = self.composer.compose(bg, text_layer)
 
-        # Refinement loop
+        # Post-render refinement loop — VLM reviews full composed poster
+        self._stage("refining")
         refined = self._refinement_loop(typo, bg, draft, iterations=2)
 
         # Final render
+        self._stage("rendering")
         final_text = self._stage_rendering(refined)
         final = self.composer.compose(bg, final_text)
         return self._save_poster(final, output_path)
@@ -39,6 +54,23 @@ class PipelinePostRender(Pipeline):
         current_render = rendered
         for i in range(iterations):
             updates = self._stage_postrender_vlm(current_layout, current_render)
+            if not updates.get("elements"):
+                break
+            # Check whether any values actually changed vs current state
+            upd_by_order = {u.get("order", j): u for j, u in enumerate(updates["elements"])}
+            changed = False
+            for elem in current_layout["elements"]:
+                upd = upd_by_order.get(elem.get("order"))
+                if not upd:
+                    continue
+                for k in ("bbox", "color", "font", "effects", "rotation"):
+                    if k in upd and upd[k] != elem.get(k):
+                        changed = True
+                        break
+                if changed:
+                    break
+            if not changed:
+                break
             current_layout = self._merge_postrender(current_layout, updates)
             text_layer = self._stage_rendering(current_layout)
             current_render = self.composer.compose(bg, text_layer)
@@ -46,23 +78,51 @@ class PipelinePostRender(Pipeline):
 
     def _stage_postrender_vlm(self, layout_data, rendered_poster):
         prompt = self._load_prompt("5_postrender_vlm_prompt.txt")
-        context = {"canvas": layout_data["canvas"], "elements": layout_data["elements"]}
+        context = {
+            "canvas": layout_data["canvas"],
+            "elements": layout_data["elements"],
+            "palette": layout_data.get("palette") or self.poster_input.get("palette", {}),
+        }
         user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2)
-        response = self.client.generate_with_image(user_message, rendered_poster)
+        response = self.client.generate_with_image(user_message, rendered_poster, model=VLLM_BASE_MODEL)
         return self.client.parse_json_response(response)
 
     def _merge_postrender(self, base, updates):
         result = dict(base)
-        for i, elem in enumerate(result["elements"]):
-            if i >= len(updates.get("elements", [])):
+        result["elements"] = [dict(e) for e in base["elements"]]
+        upd_by_order = {u.get("order", j): u for j, u in enumerate(updates.get("elements", []))}
+        for elem in result["elements"]:
+            upd = upd_by_order.get(elem.get("order"))
+            if not upd:
                 continue
-            upd = updates["elements"][i]
-            for k in ("bbox", "font", "effects", "color", "rotation", "text_background"):
+            for k in ("bbox", "font", "effects", "color", "rotation"):
                 if k in upd:
                     elem[k] = upd[k]
         return result
 
 
-def main(poster_input=None, output_path="posters/", **kwargs):
-    pipe = PipelinePostRender(poster_input=poster_input, **kwargs)
+    def _finish_variant(self, design, layout, bg, variant_idx, output_path):
+        """Post-image steps with post-render refinement loop."""
+        poster_data = {**self.poster_input, **design, **layout}
+        vlm = self._stage_vlm_analysis(poster_data, bg)
+        merged = {**poster_data, "elements": vlm["elements"]}
+        typo = self._stage_typography(merged)
+
+        # Initial render
+        text_layer = self._stage_rendering(typo)
+        draft = self.composer.compose(bg, text_layer)
+
+        # Refinement loop
+        refined = self._refinement_loop(typo, bg, draft, iterations=2)
+        final_text = self._stage_rendering(refined)
+        final = self.composer.compose(bg, final_text)
+
+        vpath = str(output_path).replace(".png", f"_v{variant_idx}.png")
+        return self._save_poster(final, vpath)
+
+
+def main(poster_input=None, output_path="posters/", on_stage=None, num_variants=1, on_variant_done=None, **kwargs):
+    pipe = PipelinePostRender(poster_input=poster_input, on_stage=on_stage, **kwargs)
+    if num_variants > 1:
+        return pipe.generate_batch(num_variants=num_variants, output_path=output_path, on_variant_done=on_variant_done)
     return pipe.generate(output_path)

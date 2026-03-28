@@ -135,4 +135,14 @@ class LLMClient:
             content = content.split("```json")[1].split("```")[0].strip()
         elif "```" in content:
             content = content.split("```")[1].split("```")[0].strip()
-        return json.loads(content)
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            # Strip trailing commas and retry
+            import re
+            sanitized = re.sub(r",\s*([}\]])", r"\1", content)
+            try:
+                return json.loads(sanitized)
+            except json.JSONDecodeError as e:
+                logger.error(f"Failed to parse VLM JSON response: {e}\nContent: {content[:500]}")
+                return {"elements": []}

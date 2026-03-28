@@ -11,10 +11,13 @@ VLLM_ENDPOINT = os.getenv("VLLM_ENDPOINT", "http://127.0.0.1:8051/v1")
 VLLM_BASE_MODEL = os.getenv("VLLM_BASE_MODEL", "Qwen/Qwen3.5-9B")
 LORA_IMAGE_PROMPT = os.getenv("LORA_IMAGE_PROMPT", "image-prompt")
 LORA_LAYOUT = os.getenv("LORA_LAYOUT", "layout")
+LORA_VLM = os.getenv("LORA_VLM", "vlm")
 
 # ── Image generation ──
-IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")
+IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")  # "comfyui" | "diffusers"
 COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
+DIFFUSERS_MODEL_ID = os.getenv("DIFFUSERS_MODEL_ID", "black-forest-labs/FLUX.2-klein-9B")
+PARALLEL_IMAGE_LAYOUT = os.getenv("PARALLEL_IMAGE_LAYOUT", "false").lower() == "true"
 
 # ── Sampling params (Qwen3.5 recommended, vLLM-compatible only) ──
 DESIGN_TEMPERATURE = float(os.getenv("DESIGN_TEMPERATURE", "0.8"))

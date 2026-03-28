@@ -23,11 +23,22 @@ app = FastAPI(title="Amegilla Poster v2")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.mount("/posters", StaticFiles(directory="posters"), name="posters")
 templates = Jinja2Templates(directory="templates")
+templates.env.filters["fromjson"] = json.loads
 
 from config import STYLES, SIZE_PRESETS, MODELS
 
 JOBS: dict[str, dict] = {}
 ADMIN_LOG: list[str] = []
+
+STAGE_LABELS = {
+    "design":       "Designing visual direction…",
+    "image_layout": "Generating image & layout in parallel…",
+    "vlm":          "Analysing background…",
+    "typography":   "Selecting typography…",
+    "rendering":    "Rendering poster…",
+    "refining":     "Refining with post-render review…",
+    "done":         "Complete",
+}
 
 
 def add_log(msg: str):
@@ -47,11 +58,11 @@ def _check_alive(port: int) -> bool:
 
 def build_poster_json(data: dict) -> dict:
     elements = []
-    for order, (field, role) in enumerate([("headline", "headline"), ("subheading", "subheading"),
-                                            ("body", "body"), ("tagline", "tagline")]):
+    for field, role in [("headline", "headline"), ("subheading", "subheading"),
+                        ("body", "body"), ("tagline", "tagline")]:
         text = data.get(field, "").strip()
         if text:
-            elements.append({"text": text, "order": order, "role": role,
+            elements.append({"text": text, "order": len(elements), "role": role,
                              "word_count": len(text.split()), "chars_count": len(text),
                              "lines": text.count("\n") + 1})
 
@@ -95,6 +106,39 @@ def build_poster_json(data: dict) -> dict:
 async def step_describe(request: Request):
     return templates.TemplateResponse("step_describe.html", {"request": request})
 
+@app.get("/step/vibe", response_class=HTMLResponse)
+async def step_vibe(request: Request):
+    return templates.TemplateResponse("step_vibe.html", {"request": request})
+
+@app.post("/step/vibe/generate", response_class=HTMLResponse)
+async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: str = Form("Instagram Portrait")):
+    from utilities.llm_client import LLMClient
+    from utilities.config import VLLM_BASE_MODEL
+    from pathlib import Path
+
+    prompt_path = Path(__file__).resolve().parents[1] / "prompts" / "0_vibe_prompt.txt"
+    prompt = prompt_path.read_text(encoding="utf-8")
+    user_message = prompt + "\n\nUser input:\n" + vibe
+
+    client = LLMClient()
+    response = client.generate(prompt=user_message, model=VLLM_BASE_MODEL, temperature=0.8, max_tokens=1000)
+    suggested = client.parse_json_response(response)
+
+    return templates.TemplateResponse("step_vibe_result.html", {
+        "request": request,
+        "vibe": vibe,
+        "size_name": size_name,
+        "headline":    suggested.get("headline", ""),
+        "subheading":  suggested.get("subheading", ""),
+        "body":        suggested.get("body", ""),
+        "tagline":     suggested.get("tagline", ""),
+        "text_style":  suggested.get("text_style", ""),
+        "styles":      suggested.get("styles", []),
+        "description": suggested.get("description", ""),
+        "size_presets": SIZE_PRESETS,
+        "styles_config": STYLES,
+    })
+
 @app.post("/step/style", response_class=HTMLResponse)
 async def step_style(request: Request, description: str = Form("")):
     return templates.TemplateResponse("step_style.html", {"request": request, "description": description, "styles_config": STYLES})
@@ -126,9 +170,24 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
     poster_json = build_poster_json(data)
     poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "poster_json": poster_json, "result": None, "num_variants": num_variants}
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": []}
     background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
     add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type})")
+
+    return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
+
+@app.post("/regenerate", response_class=HTMLResponse)
+async def regenerate(request: Request, background_tasks: BackgroundTasks,
+                     poster_json_str: str = Form(""),
+                     pipeline_type: str = Form("standard"),
+                     num_variants: int = Form(1)):
+    poster_json = json.loads(poster_json_str)
+    poster_json["poster_id"] = str(uuid.uuid4())
+    poster_id = poster_json["poster_id"]
+
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": []}
+    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
+    add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type})")
 
     return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
 
@@ -141,7 +200,15 @@ async def job_status(request: Request, poster_id: str):
             "result": job.get("result"), "num_variants": job.get("num_variants", 1),
             "poster_json": json.dumps(job.get("poster_json", {}), indent=2),
         })
-    return templates.TemplateResponse("status_fragment.html", {"request": request, "status": job.get("status", "unknown"), "poster_id": poster_id})
+    return templates.TemplateResponse("status_fragment.html", {
+        "request": request,
+        "status": job.get("status", "unknown"),
+        "stage": job.get("stage"),
+        "stage_label": STAGE_LABELS.get(job.get("stage", ""), "Processing…"),
+        "variants_done": job.get("variants_done", []),
+        "num_variants": job.get("num_variants", 1),
+        "poster_id": poster_id,
+    })
 
 @app.get("/download/{poster_id}")
 async def download_poster(poster_id: str):
@@ -161,15 +228,35 @@ async def download_variant(poster_id: str, variant: int):
 async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, num_variants: int):
     JOBS[poster_id]["status"] = "running"
     add_log(f"Job {poster_id[:8]} started")
+
+    def on_stage(stage: str):
+        JOBS[poster_id]["stage"] = stage
+
+    def on_variant_done(variant_idx: int, path: str):
+        JOBS[poster_id]["variants_done"].append({"idx": variant_idx, "path": path})
+
     try:
         if pipeline_type == "postrender":
-            result = await asyncio.to_thread(pipeline_postrender, poster_input=poster_json, output_path=f"posters/{poster_id}.png")
+            result = await asyncio.to_thread(
+                pipeline_postrender, poster_input=poster_json,
+                output_path=f"posters/{poster_id}.png", on_stage=on_stage,
+                num_variants=num_variants, on_variant_done=on_variant_done,
+            )
         elif num_variants > 1:
-            result = await asyncio.to_thread(pipeline_main, poster_input=poster_json, output_path=f"posters/{poster_id}.png", num_variants=num_variants)
+            result = await asyncio.to_thread(
+                pipeline_main, poster_input=poster_json,
+                output_path=f"posters/{poster_id}.png",
+                num_variants=num_variants, on_stage=on_stage,
+                on_variant_done=on_variant_done,
+            )
         else:
-            result = await asyncio.to_thread(pipeline_main, poster_input=poster_json, output_path=f"posters/{poster_id}.png")
+            result = await asyncio.to_thread(
+                pipeline_main, poster_input=poster_json,
+                output_path=f"posters/{poster_id}.png", on_stage=on_stage,
+            )
 
         JOBS[poster_id]["status"] = "complete"
+        JOBS[poster_id]["stage"] = "done"
         JOBS[poster_id]["result"] = str(result)
         add_log(f"Job {poster_id[:8]} completed")
     except Exception as e:

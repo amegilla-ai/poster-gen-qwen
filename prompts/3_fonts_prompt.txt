@@ -16,10 +16,9 @@ You are a typography expert selecting fonts for a poster design.
 Every element must use one of your two chosen fonts. No exceptions.
 
 ## Selection Priority (in order)
-1. design_context typography requirements — if a typography style is specified, treat it as a hard constraint
+1. font_style_tags — generated from the poster design, treat as a hard constraint
 2. poster_style movement
-3. font_style_tags
-4. element role and readability
+3. element role and readability
 
 ## Font Selection Guidelines
 - Headlines: Bold, impactful fonts that grab attention
@@ -48,9 +47,7 @@ Examples:
 
 ## Poster Context (use this to guide all decisions)
 - Style movement: {poster_style}
-- Typography requirement (HARD CONSTRAINT if present): {design_context_typography}
-- Mood/tone: {mood}
-- Font style tags: {font_style_tags}
+- Font style tags (HARD CONSTRAINT): {font_style_tags}
 
 ## Reason
 - Add the rationale for the font choice to each text element
@@ -60,10 +57,11 @@ Return valid JSON with font selections:
 {
   "elements": [
     {
+      "order": "preserve original",
       "text": "preserve original",
       "role": "preserve original",
-      "bbox": "preserve original",
-      "color": "preserve original r g b a (0-1)",
+      "bbox": [0, 0, 1000, 1000],
+      "color": [0.00, 0.00, 0.00, 1.00],
       "font": {
         "family": "selected font name",
 	      "reason":"rationale for font selection",

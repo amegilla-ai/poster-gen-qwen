@@ -8,10 +8,10 @@
 
 <div class="layout sidebar">
   <div>
-    <!-- HTMX polls /status/{poster_id} every 30s, swaps this div on completion -->
+    <!-- HTMX polls /status/{poster_id} every 3s, swaps this div on completion -->
     <div id="status-panel"
       hx-get="/status/{{ poster_id }}"
-      hx-trigger="every 30s"
+      hx-trigger="every 3s"
       hx-target="#status-panel"
       hx-swap="outerHTML">
       {% include "status_fragment.html" %}
