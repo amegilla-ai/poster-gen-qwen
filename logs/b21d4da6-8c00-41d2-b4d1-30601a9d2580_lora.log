@@ -1,0 +1,76 @@
+Pipeline b21d4da6-8c00-41d2-b4d1-30601a9d2580_lora started.
+2026-03-30 13:48:13.376506
+2026-03-30 13:48:13.376822: Starting: {
+  "poster_id": "b21d4da6-8c00-41d2-b4d1-30601a9d2580_lora",
+  "canvas": {
+    "width": 1080,
+    "height": 1080,
+    "orientation": "square"
+  },
+  "style": {
+    "poster_style": [],
+    "design_context": "Base Style: \nTypography Requirements:  Modern computer coding style font\nCustom User Notes: modern fun and colourful with primary colours"
+  },
+  "background_description": "A poster for our Crafty AI demonstration at AWS London Summit. It should show a handdrawn rocket in rainbow marker style, with four people standing around it wearing AWS t-shirts. it should be sparkly background. ",
+  "elements": [
+    {
+      "text": "CraftyAI Comes to London Summit1",
+      "order": 0,
+      "role": "headline",
+      "word_count": 5,
+      "chars_count": 32,
+      "lines": 1
+    },
+    {
+      "text": "see our amazing generative AI drawing robot",
+      "order": 1,
+      "role": "subheading",
+      "word_count": 7,
+      "chars_count": 43,
+      "lines": 1
+    },
+    {
+      "text": "Visit our stand and explain your startup\r\nYou'll leave with an image representing your startup\r\nHand-drawn by our robot",
+      "order": 2,
+      "role": "body",
+      "word_count": 19,
+      "chars_count": 119,
+      "lines": 3
+    },
+    {
+      "text": "Find us in the giant robot",
+      "order": 3,
+      "role": "tagline",
+      "word_count": 6,
+      "chars_count": 26,
+      "lines": 1
+    }
+  ]
+}
+2026-03-30 13:48:13.377329: Design: start
+2026-03-30 13:48:29.410384: Design: done in 16.0s — style_tags: ['pop_art', '2020s', 'advertising']
+2026-03-30 13:48:29.411000: Image generation: start — 1080x1080
+2026-03-30 13:48:29.411044: Image prompt: Hand-drawn marker illustration on textured paper featuring a whimsical rocket ship outlined in thick black ink with a transparent body revealing four seated figures wearing t-shirts and jeans, facing outward while holding small devices. The rocket sits angled upward from bottom-left to top-right at the center, surrounded by radiating rainbow gradients of red-orange-yellow-green-blue-indigo-violet emanating from behind its nose cone, flanked by two stylized clouds with rainbow centers in upper corners and trailing white smoke curling downward. Flat bright even lighting emphasizes playful graphic quality with visible marker stipple texture and slight hand-drawn imperfections against a clean off-white background. No text. No lettering. No typography. Color palette: rgb(247,147,91), rgb(234,214,193), rgb(122,114,119). No text, no typography, no letters, no words, no signatures.
+2026-03-30 13:48:29.412028: Layout: start
+2026-03-30 13:49:07.180623: Layout: done in 37.8s — 4 elements
+2026-03-30 13:49:08.612545: Image generation: done in 39.2s
+2026-03-30 13:49:08.613157: VLM analysis: start
+2026-03-30 13:49:28.707655: VLM element 0 (headline): bbox [100, 70, 890, 150] → [100, 70, 890, 150], color → [0.97, 0.95, 0.95, 1.0]
+2026-03-30 13:49:28.707722: VLM element 1 (subheading): bbox [100, 150, 890, 190] → [100, 150, 890, 190], color → [0.34, 0.32, 0.44, 1.0]
+2026-03-30 13:49:28.707742: VLM element 2 (body): bbox [100, 750, 890, 890] → [100, 750, 890, 890], color → [0.95, 0.95, 0.95, 1.0]
+2026-03-30 13:49:28.707756: VLM element 3 (tagline): bbox [100, 890, 890, 950] → [100, 890, 890, 950], color → [0.95, 0.95, 0.95, 1.0]
+2026-03-30 13:49:28.707772: VLM analysis: done in 20.1s
+2026-03-30 13:49:28.707832: Typography: start
+2026-03-30 13:49:28.707976: Typography: sending request — prompt ~9922 chars, max_tokens=2000
+2026-03-30 13:49:54.762248: Typography: response received — 2092 chars in 26.1s
+2026-03-30 13:49:54.762332: Typography: parsed 4 elements
+2026-03-30 13:49:54.762359: Typography: done in 26.1s — fonts: ['Bebas Neue', 'Bebas Neue', 'Inter', 'Inter']
+2026-03-30 13:49:54.762401: Rendering: loading fonts
+2026-03-30 13:49:54.762414: Rendering: start
+2026-03-30 13:49:54.781830: Render element 0 (headline): 'CraftyAI Comes to London Summit1' | font=Bebas Neue weight=bold | color=#f7f2f2 | layout=straight | bbox=[100,70,890,150] (853x86px) | ~font_size=69px (ratio=0.8)
+2026-03-30 13:49:54.790286: Render element 1 (subheading): 'see our amazing generative AI drawing ro…' | font=Bebas Neue weight=bold | color=#565170 | layout=straight | bbox=[100,150,890,190] (853x43px) | ~font_size=34px (ratio=0.8)
+2026-03-30 13:49:54.791238: Render element 2 (body): 'Visit our stand and explain your startup…' | font=Inter weight=normal | color=#f2f2f2 | layout=straight | bbox=[100,750,890,890] (853x151px) | ~font_size=40px (ratio=0.8)
+2026-03-30 13:49:54.804762: Render element 3 (tagline): 'Find us in the giant robot' | font=Inter weight=bold | color=#f2f2f2 | layout=straight | bbox=[100,890,890,950] (853x64px) | ~font_size=51px (ratio=0.8)
+2026-03-30 13:49:54.837465: Render: saved PNG → rendered/rendered_b21d4da6-8c00-41d2-b4d1-30601a9d2580_lora.png
+2026-03-30 13:49:54.837522: Rendering: done in 0.1s
+2026-03-30 13:49:55.176176: Done in 101.8s

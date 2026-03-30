@@ -1,0 +1,8 @@
+[11:12:52] Pipeline 688774b0 started
+[11:12:52] Stage 1: Design — generating image prompt & palette
+[11:13:10] Stage 1 done — style: c, o, n, s, t, r, u, c, t, i, v, i, s, m
+[11:13:10] Stage 2+3: Image generation & layout (parallel)
+[11:13:58] Stage 2+3 done — 4 elements laid out
+[11:13:58] Stage 5: Typography — selecting fonts
+[11:14:25] Stage 6: Rendering & compositing
+[11:14:25] Done in 92.9s → /home/haidij/Projects/poster-gen-qwen/posters/688774b0-8ba3-4ec7-83f1-c7bc1eda7220_lora.png

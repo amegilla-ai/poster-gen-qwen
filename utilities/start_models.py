@@ -1,30 +1,193 @@
 #!/usr/bin/env python3
 """Start vLLM + ComfyUI for Amegilla v2"""
+import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from utilities.config import VLLM_BASE_MODEL
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
-def start_vllm_terminal():
-    print(f"Starting vLLM ({VLLM_BASE_MODEL}) on port 8051 in new terminal...")
+def load_env():
+    """Load .env into os.environ (simple key=value, no quotes required).
+
+    Commented-out keys (#KEY=value) are explicitly unset from os.environ so that
+    a previously loaded value doesn't persist after a key is disabled.
+    """
+    if not ENV_PATH.exists():
+        return
+    for line in ENV_PATH.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#") and "=" in line:
+            key = line[1:].partition("=")[0].strip()
+            os.environ.pop(key, None)
+            continue
+        if line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        os.environ[key.strip()] = val.strip()
+
+
+def save_env_vars(updates: dict):
+    """Write/update specific keys in .env, preserving other lines."""
+    lines = ENV_PATH.read_text().splitlines() if ENV_PATH.exists() else []
+    existing = {}
+    for i, line in enumerate(lines):
+        if "=" in line and not line.strip().startswith("#"):
+            key = line.partition("=")[0].strip()
+            existing[key] = i
+
+    for key, val in updates.items():
+        if key in existing:
+            lines[existing[key]] = f"{key}={val}"
+        else:
+            lines.append(f"{key}={val}")
+
+    ENV_PATH.write_text("\n".join(lines) + "\n")
+    # Reflect changes into current process
+    for key, val in updates.items():
+        os.environ[key] = val
+
+
+def load_lora_config() -> dict:
+    load_env()
+    return {
+        "image_prompt": os.environ.get("LORA_IMAGE_PROMPT_PATH", ""),
+        "layout":       os.environ.get("LORA_LAYOUT_PATH", ""),
+    }
+
+
+def save_lora_config(config: dict):
+    save_env_vars({
+        "LORA_IMAGE_PROMPT_PATH": config.get("image_prompt", ""),
+        "LORA_LAYOUT_PATH":       config.get("layout", ""),
+    })
+
+
+def build_lora_modules_flag() -> str:
+    load_env()
+    lora_image_prompt_name = os.environ.get("LORA_IMAGE_PROMPT", "image-prompt")
+    lora_layout_name = os.environ.get("LORA_LAYOUT", "layout")
+    config = load_lora_config()
+    mapping = [
+        (config["image_prompt"], lora_image_prompt_name),
+        (config["layout"],       lora_layout_name),
+    ]
+    parts = [f"{name}={path}" for path, name in mapping if path.strip()]
+    if not parts:
+        return ""
+    return "--lora-modules " + " ".join(parts)
+
+
+def _start_vllm_terminal():
+    load_env()
+    base_model    = os.environ.get("VLLM_BASE_MODEL",                "Qwen/Qwen3.5-9B")
+    gpu_mem       = os.environ.get("VLLM_GPU_MEMORY_UTILIZATION",   "0.5")
+    max_model_len = os.environ.get("VLLM_MAX_MODEL_LEN",            "16384")
+    max_num_seqs  = os.environ.get("VLLM_MAX_NUM_SEQS",             "40")
+    max_batched   = os.environ.get("VLLM_MAX_NUM_BATCHED_TOKENS",   "16384")
+    quantization  = os.environ.get("VLLM_QUANTIZATION",             "")
+    dtype         = os.environ.get("VLLM_DTYPE",                    "float16" if quantization == "awq" else "bfloat16")
+    attention     = os.environ.get("VLLM_ATTENTION_BACKEND",        "")
+    lora_flag = build_lora_modules_flag()
+    enable_lora = "--enable-lora " if lora_flag else ""
+
+    # Mount LoRA paths into the container via VLLM_SPARK_EXTRA_DOCKER_ARGS
+    lora_config = load_lora_config()
+    extra_mounts = []
+    for path in [lora_config.get("image_prompt", ""), lora_config.get("layout", "")]:
+        path = path.strip()
+        if path:
+            # Mount the parent directory so the checkpoint folder is accessible
+            parent = str(Path(path).parent)
+            mount = f"-v {parent}:{parent}"
+            if mount not in extra_mounts:
+                extra_mounts.append(mount)
+    extra_docker_args = " ".join(extra_mounts)
+
+    print(f"Starting vLLM ({base_model}) on port 8051 in new terminal...")
+    env_prefix = f"VLLM_SPARK_EXTRA_DOCKER_ARGS='{extra_docker_args}' " if extra_docker_args else ""
     cmd = (
-        f"~/vllm/spark-vllm-docker/launch-cluster.sh --solo exec "
-        f"vllm serve {VLLM_BASE_MODEL} "
-        "--quantization awq_marlin "
-        "--gpu-memory-utilization 0.85 "
-        "--max-model-len 7168 "
-        "--max-num-seqs 40 "
-        "--max-num-batched-tokens 98304 "
+        f"{env_prefix}~/vllm/spark-vllm-docker/launch-cluster.sh --solo exec "
+        f"vllm serve {base_model} "
+        f"{'--quantization ' + quantization + ' ' if quantization.strip() else ''}"
+        f"--gpu-memory-utilization {gpu_mem} "
+        f"--max-model-len {max_model_len} "
+        f"--max-num-seqs {max_num_seqs} "
+        f"--max-num-batched-tokens {max_batched} "
         "--enable-prefix-caching "
         "--enable-chunked-prefill "
-        "--enable-lora "
+        f"{enable_lora}"
         "--trust-remote-code "
-        "--dtype bfloat16 "
-        "--attention-backend flashinfer "
+        f"--dtype {dtype} "
+        f"{'--attention-backend ' + attention + ' ' if attention.strip() else ''}"
         "--uvicorn-log-level info "
+        f"{lora_flag} "
         "--port 8051; "
+        "exec bash"
+    )
+    subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
+
+
+# Keep old name as alias so any external callers don't break
+start_vllm_terminal = _start_vllm_terminal
+
+
+def _build_llamacpp_lora_flags() -> str:
+    """Build --lora flag for llama-server (index order: image-prompt=0, layout=1).
+
+    Uses comma-separated paths for multiple adapters (new llama-server format).
+    No --lora-alias needed — adapters are selected per-request by index via the
+    lora field: [{"id": 0, "scale": 1.0}]. Order here must match LlamaCppBackend._build_lora_map().
+    """
+    load_env()
+    config = load_lora_config()
+    paths = [p for p in [config["image_prompt"], config["layout"]] if p.strip()]
+    if not paths:
+        return ""
+    return f"--lora {','.join(paths)}"
+
+
+def _start_llamacpp_terminal():
+    load_env()
+    model      = os.environ.get("LLAMACPP_MODEL", "")
+    mmproj     = os.environ.get("LLAMACPP_MMPROJ", "").strip()
+    host       = os.environ.get("LLAMACPP_HOST", "0.0.0.0")
+    port       = os.environ.get("LLAMACPP_PORT", "8004")
+    n_gpu      = os.environ.get("LLAMACPP_N_GPU_LAYERS", "999")
+    ctx        = os.environ.get("LLAMACPP_CTX_SIZE", "128000")
+    batch      = os.environ.get("LLAMACPP_BATCH_SIZE", "8096")
+    ub         = os.environ.get("LLAMACPP_UB_SIZE", "8096")
+    n_parallel = os.environ.get("LLAMACPP_N_PARALLEL", "4")
+    flash_attn = os.environ.get("LLAMACPP_FLASH_ATTN", "true")
+    no_mmap    = os.environ.get("LLAMACPP_NO_MMAP", "true")
+    lora_flags = _build_llamacpp_lora_flags()
+
+    if not model:
+        print("ERROR: LLAMACPP_MODEL is not set. Set it in admin settings.")
+        return
+
+    print(f"Starting llama-server ({model}) on port {port} in new terminal...")
+    cmd = (
+        f"LD_LIBRARY_PATH=/home/haidij/.unsloth/llama.cpp/build/bin "
+        f"/home/haidij/.unsloth/llama.cpp/build/bin/llama-server "
+        f"-m {model} "
+        f"{'--mmproj ' + mmproj + ' ' if mmproj else ''}"
+        f"--host {host} "
+        f"--port {port} "
+        f"-ngl {n_gpu} "
+        f"-c {ctx} "
+        f"-b {batch} "
+        f"-ub {ub} "
+        f"--parallel {n_parallel} "
+        f"{'--flash-attn on ' if flash_attn == 'true' else ''}"
+        f"{'--no-mmap ' if no_mmap == 'true' else ''}"
+        "--jinja "
+        f"{'--lora-init-without-apply ' if lora_flags else ''}"
+        f"{lora_flags}; "
         "exec bash"
     )
     subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
@@ -42,16 +205,43 @@ def start_comfyui_terminal():
     subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
 
 
+def start_diffusers_warmup():
+    """Pre-load the diffusers pipeline into VRAM in a background thread."""
+    import threading
+    load_env()
+    model_id = os.environ.get("DIFFUSERS_MODEL_ID", "black-forest-labs/FLUX.1-schnell")
+    print(f"Pre-loading diffusers model ({model_id}) in background...")
+
+    def _load():
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from generation.background_generation_diffusers import _get_pipeline
+            _get_pipeline()
+            print(f"Diffusers model ready: {model_id}")
+        except Exception as e:
+            print(f"Diffusers warmup failed: {e}")
+
+    threading.Thread(target=_load, daemon=True).start()
+
+
 START_FNS = {
-    "vllm": start_vllm_terminal,
+    "vllm": _start_vllm_terminal,
+    "llamacpp": _start_llamacpp_terminal,
     "comfy-ui": start_comfyui_terminal,
+    "diffusers": start_diffusers_warmup,
 }
 
 
 def start_all():
+    load_env()
+    image_backend = os.environ.get("IMAGE_BACKEND", "comfyui")
     print("Starting all services...")
-    start_comfyui_terminal()
-    time.sleep(1)
+    if image_backend == "comfyui":
+        start_comfyui_terminal()
+        time.sleep(1)
+    elif image_backend == "diffusers":
+        start_diffusers_warmup()
+        time.sleep(1)
     start_vllm_terminal()
     print("All services started in separate terminals")
 

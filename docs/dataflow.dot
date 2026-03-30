@@ -1,0 +1,264 @@
+digraph amegilla_dataflow {
+    graph [
+        rankdir=LR
+        fontname="Helvetica Neue"
+        fontsize=11
+        bgcolor="#0f1117"
+        pad=0.6
+        splines=ortho
+        nodesep=0.4
+        ranksep=1.2
+    ]
+    node [
+        fontname="Helvetica Neue"
+        fontsize=9
+        style=filled
+        shape=box
+        margin="0.18,0.1"
+    ]
+    edge [
+        fontname="Helvetica Neue"
+        fontsize=8
+        color="#4a6fa5"
+        arrowsize=0.7
+    ]
+
+    // ── User Input ──────────────────────────────────────────────────────
+    subgraph cluster_user {
+        label="User Input"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#2a2d3a"
+        style=filled
+        fillcolor="#1a1d27"
+
+        u_description  [label="description\n(visual brief)"  fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_headline     [label="headline"                      fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_subheading   [label="subheading"                    fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_body         [label="body"                          fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_tagline      [label="tagline"                       fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_text_style   [label="text_style"                    fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_styles       [label="styles[ ]"                     fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+        u_size         [label="size_name /\ncustom_w × custom_h" fillcolor="#1e3a5a" fontcolor="#cce4ff" color="#2a5080"]
+    }
+
+    // ── Vibe LLM (optional path) ─────────────────────────────────────────
+    subgraph cluster_vibe {
+        label="Vibe Mode  (0_vibe_prompt.txt)"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#2a3a2a"
+        style=filled
+        fillcolor="#1a271a"
+
+        vibe_in    [label="vibe\n(free text)"  fillcolor="#1e4a1e" fontcolor="#ccffcc" color="#2a6a2a"]
+        vibe_llm   [label="Base LLM\nT=0.8"   fillcolor="#2a4a2a" fontcolor="#aaffaa" color="#3a6a3a" shape=ellipse]
+        vibe_desc  [label="description\n(visual scene)" fillcolor="#1e4a1e" fontcolor="#ccffcc" color="#2a6a2a"]
+        vibe_copy  [label="headline\nsubheading\nbody · tagline\ntext_style\nstyles[ ]" fillcolor="#1e4a1e" fontcolor="#ccffcc" color="#2a6a2a"]
+
+        vibe_in -> vibe_llm
+        vibe_llm -> vibe_desc
+        vibe_llm -> vibe_copy
+    }
+
+    // ── build_poster_json ────────────────────────────────────────────────
+    subgraph cluster_bpj {
+        label="build_poster_json()"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#3a2a1a"
+        style=filled
+        fillcolor="#271d0f"
+
+        bpj_bg_desc    [label="background_description" fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        bpj_canvas     [label="canvas\n{width, height, orientation}" fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        bpj_style      [label="style\n{poster_style[ ], design_context}" fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        bpj_elements   [label="elements[ ]\n{text, role, order,\nword_count, chars_count, lines}" fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+    }
+
+    // ── Stage 1: Design ──────────────────────────────────────────────────
+    subgraph cluster_design {
+        label="Stage 1 — Design  (LoRA: LORA_IMAGE_PROMPT)"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#3a1a3a"
+        style=filled
+        fillcolor="#231023"
+
+        d_in_subject   [label="user_subject"                        fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_in_brief     [label="design_brief\n(typography text stripped)" fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_in_typo      [label="typography_requirements\n(counts only — no copy text)"  fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_in_canvas    [label="canvas dims"                         fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_lora         [label="LoRA 1\n1_design_prompt.txt"         fillcolor="#5a1a5a" fontcolor="#ffaaff" color="#8a2a8a" shape=ellipse]
+        d_image_prompt [label="final_image_prompt"                  fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_neg_prompt   [label="final_negative_prompt"               fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_style_tags   [label="style_tags[ ]"                       fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_font_tags    [label="font_style_tags"                     fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+        d_palette      [label="palette\n{primary, secondary, accent,\nbackground_tone,\nfont_on_light, font_on_dark}" fillcolor="#4a1a4a" fontcolor="#ffccff" color="#6a2a6a"]
+
+        d_in_subject -> d_lora
+        d_in_brief   -> d_lora
+        d_in_typo    -> d_lora
+        d_in_canvas  -> d_lora
+        d_lora -> d_image_prompt
+        d_lora -> d_neg_prompt
+        d_lora -> d_style_tags
+        d_lora -> d_font_tags
+        d_lora -> d_palette
+    }
+
+    // ── Stage 2: Image Generation ────────────────────────────────────────
+    subgraph cluster_imggen {
+        label="Stage 2 — Image Generation  (parallel with Layout)"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#1a3a3a"
+        style=filled
+        fillcolor="#0f2323"
+
+        ig_prompt    [label="image prompt\n(final_image_prompt\n+ palette RGB\n+ no-text suffix)" fillcolor="#103a3a" fontcolor="#aaffff" color="#1a6060"]
+        ig_neg       [label="negative prompt"                                                      fillcolor="#103a3a" fontcolor="#aaffff" color="#1a6060"]
+        ig_backend   [label="FLUX.2 Klein 9B\n(diffusers or ComfyUI)"                             fillcolor="#1a4a4a" fontcolor="#88ffff" color="#2a7070" shape=ellipse]
+        ig_bg        [label="background image\n(PNG bytes)"                                        fillcolor="#103a3a" fontcolor="#aaffff" color="#1a6060"]
+
+        ig_prompt -> ig_backend
+        ig_neg    -> ig_backend
+        ig_backend -> ig_bg
+    }
+
+    // ── Stage 3: Layout ──────────────────────────────────────────────────
+    subgraph cluster_layout {
+        label="Stage 3 — Layout  (LoRA: LORA_LAYOUT, parallel with Image Gen)"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#3a3a1a"
+        style=filled
+        fillcolor="#23230f"
+
+        ly_in_canvas   [label="canvas"                              fillcolor="#4a4a10" fontcolor="#ffffaa" color="#6a6a20"]
+        ly_in_design   [label="design block\n{style_tags, font_style_tags, palette}" fillcolor="#4a4a10" fontcolor="#ffffaa" color="#6a6a20"]
+        ly_in_meta     [label="element metadata[ ]\n{role, order, word_count,\nchars_count, lines}"  fillcolor="#4a4a10" fontcolor="#ffffaa" color="#6a6a20"]
+        ly_lora        [label="LoRA 2\n2_layout_prompt.txt"         fillcolor="#5a5a10" fontcolor="#ffff88" color="#8a8a20" shape=ellipse]
+        ly_elements    [label="elements[ ]\n{order, role, bbox,\nlayout, alignment, rotation}\n+ text re-inserted by order" fillcolor="#4a4a10" fontcolor="#ffffaa" color="#6a6a20"]
+
+        ly_in_canvas -> ly_lora
+        ly_in_design -> ly_lora
+        ly_in_meta   -> ly_lora
+        ly_lora -> ly_elements
+    }
+
+    // ── Stage 4: VLM Analysis ────────────────────────────────────────────
+    subgraph cluster_vlm {
+        label="Stage 4 — VLM Analysis"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#3a2a1a"
+        style=filled
+        fillcolor="#231a0f"
+
+        vlm_in_image   [label="background image"                    fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        vlm_in_layout  [label="elements[ ]\n{order, role, bbox,\nword_count, chars_count}\n(no text)" fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        vlm_in_palette [label="palette"                             fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+        vlm_model      [label="VLM (base)\n4_vlm_analysis_prompt.txt" fillcolor="#5a4010" fontcolor="#ffcc80" color="#8a6020" shape=ellipse]
+        vlm_out        [label="elements[ ]\n{order, bbox (refined),\ncolor (per-element)}"  fillcolor="#4a3010" fontcolor="#ffd8a0" color="#6a5020"]
+
+        vlm_in_image   -> vlm_model
+        vlm_in_layout  -> vlm_model
+        vlm_in_palette -> vlm_model
+        vlm_model -> vlm_out
+    }
+
+    // ── Stage 5: Typography ──────────────────────────────────────────────
+    subgraph cluster_typo {
+        label="Stage 5 — Typography"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#1a3a1a"
+        style=filled
+        fillcolor="#0f230f"
+
+        ty_in_elements [label="elements[ ]\n{text, role, bbox, color,\nlayout, alignment, rotation}" fillcolor="#103a10" fontcolor="#aaffaa" color="#1a6020"]
+        ty_in_style    [label="style_tags\nfont_style_tags"         fillcolor="#103a10" fontcolor="#aaffaa" color="#1a6020"]
+        ty_in_fonts    [label="font catalogue\n(60+ entries)"       fillcolor="#103a10" fontcolor="#aaffaa" color="#1a6020"]
+        ty_model       [label="Base LLM\n3_fonts_prompt.txt"        fillcolor="#1a4a1a" fontcolor="#88ff88" color="#2a7030" shape=ellipse]
+        ty_out         [label="elements[ ]\n+ font (per element)"   fillcolor="#103a10" fontcolor="#aaffaa" color="#1a6020"]
+
+        ty_in_elements -> ty_model
+        ty_in_style    -> ty_model
+        ty_in_fonts    -> ty_model
+        ty_model -> ty_out
+    }
+
+    // ── Stage 6: Render + Compose ────────────────────────────────────────
+    subgraph cluster_render {
+        label="Stage 6 — Render + Compose"
+        fontcolor="#aaaaaa"
+        fontsize=10
+        color="#1a1a3a"
+        style=filled
+        fillcolor="#0f0f23"
+
+        rn_in_elements [label="elements[ ]\n{text, bbox, color, font,\nlayout, alignment, rotation}" fillcolor="#10103a" fontcolor="#aaaaff" color="#202080"]
+        rn_cairo       [label="Cairo / Pango\nrender_poster_cairo()"  fillcolor="#1a1a4a" fontcolor="#8888ff" color="#3030a0" shape=ellipse]
+        rn_text_layer  [label="text layer\n(PNG bytes, transparent bg)" fillcolor="#10103a" fontcolor="#aaaaff" color="#202080"]
+        rn_compose     [label="PosterComposer\n.compose()"            fillcolor="#1a1a4a" fontcolor="#8888ff" color="#3030a0" shape=ellipse]
+        rn_final       [label="final poster\n(PNG bytes)"             fillcolor="#10103a" fontcolor="#aaaaff" color="#202080"]
+
+        rn_in_elements -> rn_cairo
+        rn_cairo -> rn_text_layer
+        rn_text_layer -> rn_compose
+        rn_compose -> rn_final
+    }
+
+    // ── Cross-cluster edges ──────────────────────────────────────────────
+
+    // Vibe → User fields (optional path)
+    vibe_desc -> u_description  [style=dashed color="#3a6a3a" label="vibe path"]
+    vibe_copy -> u_headline     [style=dashed color="#3a6a3a"]
+    vibe_copy -> u_styles       [style=dashed color="#3a6a3a"]
+    vibe_copy -> u_text_style   [style=dashed color="#3a6a3a"]
+
+    // User → build_poster_json
+    u_description -> bpj_bg_desc
+    u_headline    -> bpj_elements
+    u_subheading  -> bpj_elements
+    u_body        -> bpj_elements
+    u_tagline     -> bpj_elements
+    u_text_style  -> bpj_style
+    u_styles      -> bpj_style
+    u_size        -> bpj_canvas
+
+    // build_poster_json → Stage 1 inputs
+    bpj_bg_desc  -> d_in_subject
+    bpj_style    -> d_in_brief
+    bpj_elements -> d_in_typo    [label="counts only"]
+    bpj_canvas   -> d_in_canvas
+
+    // Stage 1 → Stage 2 (image gen)
+    d_image_prompt -> ig_prompt
+    d_neg_prompt   -> ig_neg
+    d_palette      -> ig_prompt  [label="RGB appended"]
+
+    // Stage 1 → Stage 3 (layout)
+    d_style_tags -> ly_in_design
+    d_font_tags  -> ly_in_design
+    d_palette    -> ly_in_design
+    bpj_canvas   -> ly_in_canvas
+    bpj_elements -> ly_in_meta   [label="counts only"]
+
+    // Stage 2 + 3 → Stage 4 (VLM)
+    ig_bg       -> vlm_in_image
+    ly_elements -> vlm_in_layout [label="no text"]
+    d_palette   -> vlm_in_palette
+
+    // Stage 4 → Stage 5 (typography)
+    vlm_out     -> ty_in_elements
+    d_style_tags -> ty_in_style
+    d_font_tags  -> ty_in_style
+
+    // Stage 5 → Stage 6 (render)
+    ty_out -> rn_in_elements
+
+    // Stage 2 bg → compose
+    ig_bg -> rn_compose
+}

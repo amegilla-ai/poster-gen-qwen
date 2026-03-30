@@ -1,0 +1,10 @@
+[22:52:45] Pipeline b8b5c97e started
+[22:52:45] Stage 1: Design — generating image prompt & palette
+[22:54:26] Stage 1 done — style: art nouveau, organic flow, whiplash curves, botanical motifs, vintage print
+[22:54:26] Stage 2+3: Image generation & layout (parallel)
+[22:56:49] Stage 2+3 done — 4 elements laid out
+[22:56:49] Stage 4: VLM analysis — refining bboxes & colours
+[22:57:36] Stage 4 done
+[22:57:36] Stage 5: Typography — selecting fonts
+[23:01:17] Stage 6: Rendering & compositing
+[23:01:18] Done in 513.0s → /home/haidij/Projects/poster-gen-qwen/posters/b8b5c97e-9f52-4701-9ba7-31c7858d3565_base.png

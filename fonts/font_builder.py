@@ -1,10 +1,9 @@
+import os
 from pathlib import Path
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Union
 import gi
 import json
-from pathlib import Path
-from typing import Dict, List, Union
 
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
@@ -117,21 +116,22 @@ def build_font_library(font_root: Union[str, Path]) -> Dict[str, List[FontEntry]
     from collections import defaultdict
     
     font_root = Path(font_root).resolve()
-    
+
     if not font_root.exists():
         raise ValueError(f"Font directory does not exist: {font_root}")
-    
-    # Get fontconfig file path
-    fontconfig_file = font_root.parent / "fonts.conf"
+
+    # Use static fonts.conf — override via FONTS_CONF env var if needed
+    fontconfig_file = Path(os.environ.get('FONTS_CONF', str(font_root.parent / "fonts.conf")))
     if not fontconfig_file.exists():
         raise ValueError(f"fonts.conf not found at {fontconfig_file}")
-    
-    print(f"Building font library from fontconfig: {fontconfig_file}")
-    
+    os.environ['FONTCONFIG_FILE'] = str(fontconfig_file)
+
+    print(f"Building font library from fontconfig: {fontconfig_file} → {font_root}")
+
     # Query fontconfig for all fonts
     result = subprocess.run(
         ['fc-list', ':', 'family', 'file', 'style'],
-        env={'FONTCONFIG_FILE': str(fontconfig_file)},
+        env={'FONTCONFIG_FILE': fontconfig_file},
         capture_output=True,
         text=True
     )

@@ -6,74 +6,69 @@
 <div class="page-title">Pipeline Control</div>
 <div class="page-desc">Manage model stages and test individual pipeline steps with a file input.</div>
 
-<div class="layout cols2" style="margin-bottom:1.5rem;">
-
-  <!-- MODEL STATUS -->
-  <div class="card">
-    <div class="field-label">Model status</div>
-    <div id="model-list">
-      {% include "model_list_fragment.html" %}
-    </div>
-    <hr>
-    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-      <button class="btn ghost" style="font-size:0.65rem;"
-        hx-post="/admin/model/all/start"
-        hx-target="#model-list"
-        hx-swap="innerHTML">Start all</button>
-      <button class="btn ghost" style="font-size:0.65rem;"
-        hx-post="/admin/model/all/stop"
-        hx-target="#model-list"
-        hx-swap="innerHTML">Stop all</button>
-      <button class="btn ghost" style="font-size:0.65rem; margin-left:auto;"
-        hx-get="/admin/log"
-        hx-target="#log-panel"
-        hx-swap="innerHTML">↻ Refresh log</button>
-    </div>
+<!-- SETTINGS -->
+<div class="card" style="margin-bottom:1.5rem;">
+  <div class="field-label">Settings</div>
+  <div class="field-hint">All settings are persisted to <code>.env</code>. Restart services after saving for changes to take effect.</div>
+  <div id="settings-panel">
+    {% with s=settings %}
+      {% include "settings_fragment.html" %}
+    {% endwith %}
   </div>
+</div>
 
-  <!-- STAGE TESTER -->
-  <div>
-    <div class="card" style="margin-bottom:1rem;">
-      <div class="field-label">Stage tester</div>
-      <div class="field-hint">Select a stage and upload a test input file to run it in isolation.</div>
+<!-- LORA CONFIG -->
+<div class="card" style="margin-bottom:1.5rem;">
+  <div class="field-label">LoRA adapter paths</div>
+  <div class="field-hint">Set checkpoint paths before starting vLLM. These are passed as <code>--lora-modules</code>.</div>
+  <div id="lora-config">
+    {% include "lora_config_fragment.html" %}
+  </div>
+</div>
 
-      <form hx-post="/admin/test-stage"
-        hx-target="#stage-output"
-        hx-swap="innerHTML"
-        hx-encoding="multipart/form-data">
+<!-- MODEL STATUS -->
+<div class="card" style="margin-bottom:1.5rem;">
+  <div class="field-label">Model status</div>
+  <div id="model-list">
+    {% include "model_list_fragment.html" %}
+  </div>
+  <hr>
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+    <button class="btn ghost" style="font-size:0.65rem;"
+      hx-post="/admin/model/all/start"
+      hx-target="#model-list"
+      hx-swap="innerHTML">Start all</button>
+    <button class="btn ghost" style="font-size:0.65rem;"
+      hx-post="/admin/model/all/stop"
+      hx-target="#model-list"
+      hx-swap="innerHTML">Stop all</button>
+    <button class="btn ghost" style="font-size:0.65rem; margin-left:auto;"
+      hx-get="/admin/log"
+      hx-target="#log-panel"
+      hx-swap="innerHTML">↻ Refresh log</button>
+  </div>
+</div>
 
-        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Pipeline stage</div>
-        <select name="stage_id" style="margin-bottom:0.75rem;">
-          {% for stage_id, model in models.items() %}
-          <option value="{{ stage_id }}">{{ stage_id }} — {{ model.name }}</option>
-          {% endfor %}
-        </select>
-
-        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.25rem;">Input file</div>
-        <div class="file-drop" onclick="this.querySelector('input').click()">
-          <div style="font-size:1.2rem; margin-bottom:0.4rem; opacity:0.4;">⬆</div>
-          Drop file here or <u>click to browse</u>
-          <div style="font-size:0.6rem; opacity:0.6; margin-top:0.25rem;">JSON, PNG, JPG — max 50MB</div>
-          <input type="file" name="file" style="display:none;" accept=".json,.png,.jpg,.jpeg"
-            onchange="this.closest('.file-drop').querySelector('div:last-of-type').textContent = this.files[0]?.name || ''">
-        </div>
-
-        <div style="margin-top:0.75rem;">
-          <button type="submit" class="btn primary">▶ Run stage
-            <span class="htmx-indicator" style="font-size:0.65rem; margin-left:0.4rem;">…</span>
-          </button>
-        </div>
-      </form>
+<!-- JOBS -->
+<div class="card" style="margin-bottom:1.5rem;">
+  <div class="field-label">Jobs</div>
+  <div id="jobs-panel">
+    {% if jobs %}
+    {% for poster_id, job in jobs.items() %}
+    <div style="display:flex; align-items:center; gap:0.75rem; padding:0.5rem 0; border-bottom:1px solid var(--rule); font-size:0.68rem;">
+      <span class="status-dot {{ 'running' if job.status not in ('done','error') else ('stopped' if job.status == 'done' else 'error') }}"></span>
+      <span style="flex:1; font-family:'DM Mono',monospace;">{{ poster_id[:8] }}</span>
+      <span style="color:var(--muted);">{{ job.status }}</span>
+      <button class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem;"
+        onclick="toggleJobLog('{{ poster_id }}')">Log</button>
     </div>
-
-    <div class="card" id="stage-output">
-      <div class="field-label">Stage output</div>
-      <div style="background:var(--cream); border:1px solid var(--rule); border-radius:3px;
-        height:80px; display:flex; align-items:center; justify-content:center;
-        font-size:0.65rem; color:var(--muted);">
-        Output will appear here after running a stage.
-      </div>
+    <div id="joblog-{{ poster_id }}" style="display:none; margin-bottom:0.5rem;">
+      <div style="font-size:0.65rem; color:var(--muted); padding:0.4rem 0;">Loading…</div>
     </div>
+    {% endfor %}
+    {% else %}
+    <div style="font-size:0.65rem; color:var(--muted);">No jobs yet this session.</div>
+    {% endif %}
   </div>
 </div>
 
@@ -99,5 +94,56 @@
       hx-swap="innerHTML">✕ Clear log</button>
   </div>
 </div>
+
+<!-- BROWSE MODAL -->
+<div id="browse-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:500; align-items:center; justify-content:center;">
+  <div style="background:var(--cream); border:1.5px solid var(--rule); border-radius:4px; padding:1.25rem; width:520px; max-width:95vw;">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.75rem;">
+      <div class="field-label" style="margin-bottom:0;">Browse</div>
+      <button type="button" class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem;"
+        onclick="closeBrowser()">✕ Close</button>
+    </div>
+    <div id="browser-body" style="min-height:100px;">
+      <div style="font-size:0.65rem; color:var(--muted);">Loading…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+function toggleJobLog(posterId) {
+  var panel = document.getElementById('joblog-' + posterId);
+  if (panel.style.display === 'none') {
+    panel.style.display = 'block';
+    htmx.ajax('GET', '/admin/job/' + posterId + '/log', {
+      target: '#joblog-' + posterId, swap: 'innerHTML'
+    });
+  } else {
+    panel.style.display = 'none';
+  }
+}
+
+function openBrowser(loraKey, inputId) {
+  var modal = document.getElementById('browse-modal');
+  modal.style.display = 'flex';
+  var currentPath = document.getElementById(inputId).value.trim() || '~';
+  htmx.ajax('GET', '/admin/browse?path=' + encodeURIComponent(currentPath) + '&field=' + loraKey, {
+    target: '#browser-body', swap: 'innerHTML'
+  });
+}
+
+function closeBrowser() {
+  document.getElementById('browse-modal').style.display = 'none';
+}
+
+function selectPath(path, inputId) {
+  var input = document.getElementById(inputId);
+  if (input) input.value = path;
+  closeBrowser();
+}
+
+document.getElementById('browse-modal').addEventListener('click', function(e) {
+  if (e.target === this) closeBrowser();
+});
+</script>
 
 {% endblock %}

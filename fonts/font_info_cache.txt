@@ -1,0 +1,58 @@
+- Abril Fatface: elegant, high-contrast, dramatic, classical yet bold (best for: fashion headlines, luxury branding, Art Deco, Postmodernism)
+- Algerian
+- Archivo Black: workhorse, grotesque, high-utility, slightly boxy (best for: industrial design, body text, Bauhaus, Swiss Style, Constructivism, WPA)
+- Audiowide: futuristic, techno, geometric, sci-fi aesthetic (best for: gaming posters, tech branding, Futurism, Psychedelic Art)
+- Bebas Neue: clean, condensed, impactful, caps-only style (best for: bold headlines, movie titles, Constructivism, WPA, Letterpress)
+- Bernard MT Condensed
+- Bogusflow
+- Broadway
+- Cooper Black
+- Cormorant Garamond: sophisticated, sharp, traditional, luxurious serif (best for: literary posters, poetry, Art Nouveau, Japanese Woodblock)
+- Egidia: sturdy, geometric, balanced, modern sans (best for: instructional text, clean headlines, Swiss Style, Bauhaus)
+- Elephant
+- Fascinate: art deco, theatrical, vintage Broadway, high-contrast (best for: entertainment posters, retro themes, Art Deco)
+- Forte
+- Fraunces: expressive, soft, quirky, variable weight serif (best for: organic branding, artisanal labels, Postmodernism, Art Nouveau)
+- Fraunces 72pt: expressive, soft, quirky, variable weight serif (best for: organic branding, artisanal labels, Postmodernism, Art Nouveau)
+- Fredericka the Great: sketched, hand-drawn, whimsical, chalkboard style (best for: creative posters, playful invitations, Letterpress, Postmodernism)
+- Gill Sans Ultra Bold: extra-bold, heavy slab, cartoonish impact (best for: loud headlines, toy branding, Postmodernism, Constructivism)
+- Gill Sans Ultra Bold Condensed: extra-bold, heavy slab, cartoonish impact (best for: loud headlines, toy branding, Postmodernism, Constructivism)
+- Grand Hotel: upright script, nostalgic, casual, mid-century vibe (best for: bakery branding, holiday greetings, Art Nouveau, Postmodernism)
+- Gravitas One: heavy, slab-serif, Victorian poster style, powerful (best for: circus posters, retro advertising, WPA, Letterpress, Constructivism)
+- Haettenschweiler
+- Imperial Script: formal, ornate, sophisticated calligraphy (best for: wedding invitations, luxury packaging, Art Nouveau)
+- Inter: clean, modern, neutral, highly readable (best for: UI, captions, Swiss Style, Bauhaus, De Stijl)
+- Inter 18pt: clean, modern, neutral, highly readable (best for: UI, captions, Swiss Style, Bauhaus, De Stijl)
+- Kaushan Script: energetic, brush-stroke, casual, slightly rustic (best for: travel posters, food branding, Psychedelic Art, Art Nouveau, Japanese Woodblock)
+- League Gothic
+- Limelight: art deco, Hollywood glamor, high geometric contrast (best for: cinema themes, 1920s style posters, Art Deco)
+- Lobster: friendly, bold script, popular, playful (best for: fun event titles, YouTube thumbnails, Postmodernism, Psychedelic Art)
+- Madfont
+- Madfont Bars
+- Madfont Thorns
+- Merriweather: highly readable, sturdy, pleasant serif (best for: long-form body text, editorial content, WPA, Letterpress)
+- Merriweather 24pt: highly readable, sturdy, pleasant serif (best for: long-form body text, editorial content, WPA, Letterpress)
+- Monoton: retro-futuristic, multi-line, neon-vibe, rhythmic (best for: music festival posters, disco themes, Futurism, Psychedelic Art)
+- Montserrat: modern, geometric sans, urban, professional (best for: corporate identities, web design, Swiss Style, Bauhaus)
+- Nashville
+- Notable: caps-only, blocky, monumental, architectural (best for: heavy headlines, streetwear branding, Constructivism, Bauhaus, WPA)
+- Noto Sans: universal, clean, neutral, extremely readable (best for: multilingual support, body text, Swiss Style, Japanese Woodblock)
+- Oswald: reworking of gothic styles, condensed, modern (best for: impactful headlines, news headers, Constructivism, Swiss Style)
+- Permanent Marker: aggressive, hand-drawn, marker-style, energetic (best for: street posters, grunge aesthetics, Postmodernism, Psychedelic Art)
+- Petit Formal Script: traditional script, slightly slanted, formal (best for: formal announcements, decorations, Art Nouveau)
+- Playbill
+- Playfair Display: classic elegance, high contrast, editorial look (best for: fashion magazines, upscale headlines, Art Deco, Postmodernism)
+- Roboto Slab: approachable, geometric slabs, balanced, versatile (best for: technical body text, industrial headers, WPA, Letterpress, Constructivism)
+- Rochester: vintage script, early 20th century look, flowing (best for: retro invitations, elegant display labels, Art Nouveau, Art Deco)
+- Rye: western, wood-block, heavy, slab-serif (best for: wanted posters, rustic event headers, Letterpress, WPA)
+- Saddlebag: cowboy, slab-heavy, spurs, decorative western (best for: themed parties, adventure branding, WPA)
+- Shadowed Serif
+- Showcard Gothic
+- Smokum: country-western, spur-serif, rugged, old-fashioned (best for: vintage americana, rustic signage, WPA)
+- Special Elite: typewriter, distressed, analog, journalistic (best for: mystery themes, indie zines, Letterpress, WPA, Postmodernism)
+- Staatliches: bold, condensed, geometric, poster-like, high impact (best for: headline, display, Bauhaus, De Stijl, Constructivism)
+- Stencil
+- Syne: artistic, unconventional, wide proportions, bold (best for: avant-garde posters, modern art labels, Futurism, Postmodernism, Psychedelic Art)
+- Ultra: extra-bold, heavy slab, cartoonish impact (best for: loud headlines, toy branding, Postmodernism, Constructivism)
+- UnifrakturMaguntia: blackletter, gothic, medieval, fraktur style (best for: historical themes, heavy metal posters, Letterpress)
+- Wide Latin

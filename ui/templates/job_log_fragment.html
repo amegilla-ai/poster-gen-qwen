@@ -1,0 +1,14 @@
+<div class="log-window"
+  {% if still_running %}
+  hx-get="/admin/job/{{ poster_id }}/log"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-trigger="every 3s"
+  {% endif %}>
+  {% for line in lines %}
+  <div class="{% if 'failed' in line or 'error' in line.lower() %}log-err{% else %}log-info{% endif %}">{{ line }}</div>
+  {% endfor %}
+  {% if still_running %}
+  <div style="color:#3a5a7a; font-size:0.6rem; margin-top:0.4rem;">↻ auto-refreshing…</div>
+  {% endif %}
+</div>

@@ -1,0 +1,57 @@
+Pipeline 210b656a-b5f2-4975-a6d9-485454decbb5_lora started.
+2026-03-30 13:56:10.591971
+2026-03-30 13:56:10.592137: Starting: {
+  "poster_id": "210b656a-b5f2-4975-a6d9-485454decbb5_lora",
+  "canvas": {
+    "width": 1080,
+    "height": 1080,
+    "orientation": "square"
+  },
+  "style": {
+    "poster_style": [],
+    "design_context": "Base Style: \nTypography Requirements:  Modern computer coding style font\nCustom User Notes: modern fun and colourful with primary colours"
+  },
+  "background_description": "A poster for our Crafty AI demonstration at AWS London Summit. It should show a handdrawn rocket in rainbow marker style, with four people standing around it wearing AWS t-shirts. it should be sparkly background. ",
+  "elements": [
+    {
+      "text": "CraftyAI Comes to London Summit1",
+      "order": 0,
+      "role": "headline",
+      "word_count": 5,
+      "chars_count": 32,
+      "lines": 1
+    },
+    {
+      "text": "see our amazing generative AI drawing robot",
+      "order": 1,
+      "role": "subheading",
+      "word_count": 7,
+      "chars_count": 43,
+      "lines": 1
+    },
+    {
+      "text": "Visit our stand and explain your startup\r\nYou'll leave with an image representing your startup\r\nHand-drawn by our robot",
+      "order": 2,
+      "role": "body",
+      "word_count": 19,
+      "chars_count": 119,
+      "lines": 3
+    },
+    {
+      "text": "Find us in the giant robot",
+      "order": 3,
+      "role": "tagline",
+      "word_count": 6,
+      "chars_count": 26,
+      "lines": 1
+    }
+  ]
+}
+2026-03-30 13:56:10.592170: Design: start
+2026-03-30 13:56:33.656788: Design: done in 23.1s — style_tags: ['pop_art', '1980s', 'hand_drawn', 'playful', 'advertising']
+2026-03-30 13:56:33.657292: Image generation: start — 1080x1080
+2026-03-30 13:56:33.657413: Layout: start
+2026-03-30 13:56:33.657426: Image prompt: Hand-drawn marker illustration on white paper featuring a central cartoon rocket ship with a bright yellow conical nose cone and red cylindrical body outlined in thick black ink, containing four cheerful human figures: one in a blue hooded sweatshirt sitting upright facing forward holding a small object near the chest, another in a black hoodie seated cross-legged with hands resting on knees, a third in a grey long-sleeve shirt leaning back with head tilted upward smiling broadly, and a fourth in a dark jacket reclining with one arm behind head and legs extended, all possessing exaggerated large eyes and wide grinning mouths. Tall thin black antennae extend from the top of the rocket emitting wavy red signal waves into the upper left corner where a small stylized red bird flies diagonally upward trailing a dotted line, while two flat rectangular panels sit below the rocket in the lower-left and lower-right corners filled with repeating grid patterns of multicolored dots forming larger shapes. The entire scene is framed by a thick uneven black border curving inward slightly at top and bottom edges against a vibrant sparkling background gradient shifting from light blue to lavender dotted with tiny white stars and colorful speckles, rendered in playful expressive style with bold outlines flat colors slight texture suggesting marker on paper soft even lighting emphasizing cartoonish fun atmosphere energetic celebratory mood whimsical geometric patterns retro 1980s aesthetic rainbow color palette pop art influence A wide horizontal band of plain white spans the full width at the very bottom creating a clear separation from the illustrated area above, masterwork poster rich ink coverage sharp tonal separation Color palette: rgb(234,232,226), rgb(219,188,127), rgb(219,188,127). No text, no typography, no letters, no words, no signatures.
+2026-03-30 13:57:13.589181: Layout: done in 39.9s — 4 elements
+2026-03-30 13:57:14.826590: Image generation: done in 41.2s
+2026-03-30 13:57:14.827181: VLM analysis: start

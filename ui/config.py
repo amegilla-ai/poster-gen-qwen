@@ -1,8 +1,17 @@
-"""UI config — styles, sizes, model registry for v2 (single vLLM)"""
+"""UI config — styles, sizes, model registry"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from utilities.backends import get_backend
+
+_backend = get_backend()
 
 MODELS = {
-    "vllm": {"name": "vLLM (Qwen3.5 + LoRAs)", "port": 8051, "status": "stopped", "uptime": "—", "version": "Qwen3.5-9B"},
+    _backend.model_id: _backend.ui_model_entry(),
     "comfy-ui": {"name": "ComfyUI", "port": 8188, "status": "stopped", "uptime": "—", "version": "ComfyUI"},
+    "diffusers": {"name": "Diffusers (image gen)", "port": None, "status": "stopped", "uptime": "—", "version": "FLUX"},
 }
 
 STYLES = [

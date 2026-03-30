@@ -1,0 +1,51 @@
+Pipeline a86bd14d-f4fc-4e42-9f0b-53495aa83407 started.
+2026-03-30 10:58:35.743384
+2026-03-30 10:58:35.743601: Batch: 3 variants
+2026-03-30 10:59:16.534508: Diffusers variant 0: image + layout in parallel
+2026-03-30 10:59:16.535081: Layout: start
+2026-03-30 10:59:36.413396: Layout: done in 19.9s — 4 elements
+2026-03-30 11:02:37.185245: Diffusers variant 0: step 0/10
+2026-03-30 11:02:55.560000: Diffusers variant 0: step 5/10
+2026-03-30 11:03:16.273903: Diffusers variant 1: image + layout in parallel
+2026-03-30 11:03:16.276769: Layout: start
+2026-03-30 11:03:17.105335: Diffusers variant 1: step 0/10
+2026-03-30 11:03:51.330226: Diffusers variant 1: step 5/10
+2026-03-30 11:04:06.497478: Layout: done in 50.2s — 4 elements
+2026-03-30 11:04:18.028546: Diffusers variant 2: image + layout in parallel
+2026-03-30 11:04:18.031469: Layout: start
+2026-03-30 11:04:19.805746: Diffusers variant 2: step 0/10
+2026-03-30 11:04:54.162918: Diffusers variant 2: step 5/10
+2026-03-30 11:05:06.417961: Layout: done in 48.4s — 4 elements
+2026-03-30 11:05:20.077427: Variant 0: finishing — typography → render
+2026-03-30 11:05:20.077481: Typography: start
+2026-03-30 11:05:20.077930: Variant 1: finishing — typography → render
+2026-03-30 11:05:20.077966: Variant 2: finishing — typography → render
+2026-03-30 11:05:20.078253: Typography: start
+2026-03-30 11:05:20.078383: Typography: start
+2026-03-30 11:06:40.428396: Typography: done in 80.4s — fonts: [{'family': 'Kaushan Script', 'style_tags': 'Elegant flowing script with high contrast strokes and organic curvature, designed to integrate seamlessly with the surrounding vine motifs', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal', 'reason': 'The flowing, organic script style of Kaushan Script mimics the curvilinear forms of the surrounding floral illustrations, creating a visual harmony between typography and illustration that is characteristic of Art Nouveau.'}, {'family': 'Montserrat', 'style_tags': 'Simple clean sans-serif in small caps with even stroke weight and tight tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'small-caps', 'reason': 'Montserrat in small caps provides a clean, modern contrast to the decorative script above, ensuring high readability while maintaining a refined tone appropriate for an exhibition announcement.'}, {'family': 'Montserrat', 'style_tags': 'Simple clean sans-serif in small caps with even stroke weight and tight tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal', 'reason': 'Montserrat in regular weight offers neutral, clear typography suitable for informational text, allowing the viewer to focus on the content without visual distraction.'}, {'family': 'Montserrat', 'style_tags': 'Simple clean sans-serif in small caps with even stroke weight and tight tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'small-caps', 'reason': 'Consistent use of the same clean sans-serif face in small caps reinforces the typographic hierarchy and ensures uniformity across the lower portion of the poster.'}]
+2026-03-30 11:06:40.428440: Rendering: start
+2026-03-30 11:06:40.466021: Render element 0 (headline): 'Nocturnal' | font=Kaushan Script weight=normal | color=#f9f9f9 | layout=straight | bbox=[100,100,900,450] (864x672px) | ~font_size=537px (ratio=0.8)
+2026-03-30 11:06:40.490716: Render element 1 (subheading): 'Flowers That Only Bloom After Dark' | font=Montserrat weight=normal | color=#f9f9f9 | layout=straight | bbox=[100,450,900,500] (864x96px) | ~font_size=76px (ratio=0.8)
+2026-03-30 11:06:40.494797: Render element 2 (body): 'An intimate evening exhibition of night-…' | font=Montserrat weight=normal | color=#f9f9f9 | layout=straight | bbox=[100,500,900,560] (864x115px) | ~font_size=92px (ratio=0.8)
+2026-03-30 11:06:40.496522: Render element 3 (tagline): 'Every Friday in June · Temperate House' | font=Montserrat weight=normal | color=#f9f9f9 | layout=straight | bbox=[100,560,900,600] (864x76px) | ~font_size=61px (ratio=0.8)
+2026-03-30 11:06:40.576897: Render: saved PNG → rendered/rendered_a86bd14d-f4fc-4e42-9f0b-53495aa83407.png
+2026-03-30 11:06:40.576940: Rendering: done in 0.1s
+2026-03-30 11:06:41.349859: Variant 2: saved → /home/haidij/Projects/poster-gen-qwen/posters/a86bd14d-f4fc-4e42-9f0b-53495aa83407_v2.png
+2026-03-30 11:07:06.167326: Typography: done in 106.1s — fonts: [{'family': 'Rochester', 'style_tags': 'Elegant script-style display face with thin downstrokes and slightly irregular baseline, resembling hand-lettered calligraphy', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Bebas Neue', 'style_tags': 'Small condensed sans-serif with even stroke weight and tight tracking for legibility in dense blocks', 'weight': 'normal', 'style': 'normal', 'stretch': 'condensed', 'variant': 'normal'}, {'family': 'Bebas Neue', 'style_tags': 'Small condensed sans-serif with even stroke weight and tight tracking for legibility in dense blocks', 'weight': 'normal', 'style': 'normal', 'stretch': 'condensed', 'variant': 'normal'}, {'family': 'Bebas Neue', 'style_tags': 'Small condensed sans-serif with even stroke weight and tight tracking for legibility in dense blocks', 'weight': 'normal', 'style': 'normal', 'stretch': 'condensed', 'variant': 'normal'}]
+2026-03-30 11:07:06.167360: Rendering: start
+2026-03-30 11:07:06.167604: Render element 0 (headline): 'Nocturnal' | font=Rochester weight=normal | color=#f2f2f2 | layout=straight | bbox=[100,100,900,260] (864x307px) | ~font_size=245px (ratio=0.8)
+2026-03-30 11:07:06.169095: Render element 1 (subheading): 'Flowers That Only Bloom After Dark' | font=Bebas Neue weight=normal | color=#f2f2f2 | layout=straight | bbox=[100,260,900,300] (864x76px) | ~font_size=61px (ratio=0.8)
+2026-03-30 11:07:06.170235: Render element 2 (body): 'An intimate evening exhibition of night-…' | font=Bebas Neue weight=normal | color=#f2f2f2 | layout=straight | bbox=[100,300,900,360] (864x115px) | ~font_size=92px (ratio=0.8)
+2026-03-30 11:07:06.172079: Render element 3 (tagline): 'Every Friday in June · Temperate House' | font=Bebas Neue weight=normal | color=#f2f2f2 | layout=straight | bbox=[100,360,900,400] (864x76px) | ~font_size=61px (ratio=0.8)
+2026-03-30 11:07:06.229701: Render: saved PNG → rendered/rendered_a86bd14d-f4fc-4e42-9f0b-53495aa83407.png
+2026-03-30 11:07:06.229852: Rendering: done in 0.1s
+2026-03-30 11:07:06.926051: Variant 0: saved → /home/haidij/Projects/poster-gen-qwen/posters/a86bd14d-f4fc-4e42-9f0b-53495aa83407_v0.png
+2026-03-30 11:07:09.235948: Typography: done in 109.2s — fonts: [{'family': 'Fraunces', 'style_tags': "Curved display typeface following the vine's downward arc, thin strokes with high contrast and elegant terminal flourishes", 'weight': 'thin', 'style': 'italic', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Montserrat', 'style_tags': 'Simple sans-serif in small caps with even stroke weight and moderate tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'small-caps'}, {'family': 'Montserrat', 'style_tags': 'Simple sans-serif in small caps with even stroke weight and moderate tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Montserrat', 'style_tags': 'Simple sans-serif in small caps with even stroke weight and moderate tracking for legibility', 'weight': 'normal', 'style': 'normal', 'stretch': 'normal', 'variant': 'small-caps'}]
+2026-03-30 11:07:09.236011: Rendering: start
+2026-03-30 11:07:09.236207: Render element 0 (headline): 'Nocturnal' | font=Fraunces weight=thin | color=#f9ea60 | layout=curved_down | bbox=[250,380,950,720] (756x652px) | ~font_size=522px (ratio=0.8)
+2026-03-30 11:07:09.250899: Render element 1 (subheading): 'Flowers That Only Bloom After Dark' | font=Montserrat weight=normal | color=#f2f2f2 | layout=straight | bbox=[380,720,950,800] (615x153px) | ~font_size=122px (ratio=0.8)
+2026-03-30 11:07:09.252825: Render element 2 (body): 'An intimate evening exhibition of night-…' | font=Montserrat weight=normal | color=#f2f2f2 | layout=straight | bbox=[380,800,950,880] (615x153px) | ~font_size=122px (ratio=0.8)
+2026-03-30 11:07:09.254703: Render element 3 (tagline): 'Every Friday in June · Temperate House' | font=Montserrat weight=normal | color=#f2f2f2 | layout=straight | bbox=[380,880,950,940] (615x115px) | ~font_size=92px (ratio=0.8)
+2026-03-30 11:07:09.333383: Render: saved PNG → rendered/rendered_a86bd14d-f4fc-4e42-9f0b-53495aa83407.png
+2026-03-30 11:07:09.333421: Rendering: done in 0.1s
+2026-03-30 11:07:09.954275: Variant 1: saved → /home/haidij/Projects/poster-gen-qwen/posters/a86bd14d-f4fc-4e42-9f0b-53495aa83407_v1.png

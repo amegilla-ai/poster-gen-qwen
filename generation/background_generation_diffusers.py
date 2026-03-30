@@ -4,22 +4,29 @@ Drop-in replacement for BackgroundGenerator with the same interface.
 Load once (singleton), generate in parallel via batching.
 """
 import io
+import logging
+import os
 import torch
 from PIL import Image
-from diffusers import Flux2KleinPipeline
+from diffusers import DiffusionPipeline
 
-_PIPELINE: "Flux2KleinPipeline | None" = None
-_MODEL_ID = "black-forest-labs/FLUX.2-klein-9B"
+logger = logging.getLogger(__name__)
+
+_PIPELINE: "DiffusionPipeline | None" = None
+_LOADED_MODEL_ID: str | None = None
 
 
-def _get_pipeline() -> "Flux2KleinPipeline":
-    global _PIPELINE
-    if _PIPELINE is None:
-        _PIPELINE = Flux2KleinPipeline.from_pretrained(
-            _MODEL_ID,
+def _get_pipeline() -> "DiffusionPipeline":
+    from utilities.config import DIFFUSERS_MODEL_ID
+    global _PIPELINE, _LOADED_MODEL_ID
+    if _PIPELINE is None or _LOADED_MODEL_ID != DIFFUSERS_MODEL_ID:
+        logger.info(f"Loading diffusers model: {DIFFUSERS_MODEL_ID}")
+        _PIPELINE = DiffusionPipeline.from_pretrained(
+            DIFFUSERS_MODEL_ID,
             torch_dtype=torch.bfloat16,
-        )
-        _PIPELINE = _PIPELINE.to("cuda")
+        ).to("cuda")
+        _LOADED_MODEL_ID = DIFFUSERS_MODEL_ID
+        logger.info(f"Diffusers model loaded: {DIFFUSERS_MODEL_ID}")
     return _PIPELINE
 
 
@@ -51,19 +58,19 @@ class DiffusersBackgroundGenerator:
         self._negative_prompt: str | None = None
         self._width: int = 1024
         self._height: int = 1024
-        self._steps: int = 20
+        self._steps: int = 10
 
     # ── Single-image interface (matches BackgroundGenerator) ──
 
     def submit_job(self, description: str, width: int = 1024, height: int = 1024,
-                   workflow_path: str | None = None, steps: int = 20,
+                   workflow_path: str | None = None, steps: int = None,
                    negative_prompt: str | None = None) -> str:
         """Store parameters. workflow_path is accepted but ignored."""
         self._prompt = description
         self._negative_prompt = negative_prompt
         self._width = width
         self._height = height
-        self._steps = steps
+        self._steps = steps if steps is not None else int(os.getenv("DIFFUSERS_NUM_STEPS", "20"))
         return "diffusers"
 
     def wait_for_completion(self, timeout: int = 600) -> bytes:
@@ -87,26 +94,44 @@ class DiffusersBackgroundGenerator:
         negative_prompts: list[str] | None = None,
         width: int = 1024,
         height: int = 1024,
-        steps: int = 20,
+        steps: int = None,
         guidance_scale: float = 3.5,
+        on_step: "callable | None" = None,
     ) -> list[bytes]:
         """Generate multiple images in a single batched forward pass.
 
         Returns a list of PNG bytes, one per prompt, in the same order.
-        Much faster than N sequential calls for multi-variant generation.
+        on_step(step, total): optional callback fired every 5 steps.
         """
+        if steps is None:
+            steps = int(os.getenv("DIFFUSERS_NUM_STEPS", "20"))
         pipe = _get_pipeline()
+        logger.info(
+            f"Generating {len(prompts)} image(s) at {width}x{height}, "
+            f"{steps} steps, guidance={guidance_scale}"
+        )
+        for i, p in enumerate(prompts):
+            logger.info(f"  Prompt[{i}]: {p[:120]}{'…' if len(p) > 120 else ''}")
+        t0 = __import__("time").monotonic()
+
+        def _step_callback(pipe, step, timestep, kwargs):
+            if on_step and step % 5 == 0:
+                on_step(step, steps)
+            return kwargs
+
         kwargs = dict(
             prompt=prompts,
             height=height,
             width=width,
             guidance_scale=guidance_scale,
             num_inference_steps=steps,
-            generator=torch.Generator(device="cuda"),
+            generator=torch.Generator(device="cpu"),
+            callback_on_step_end=_step_callback,
         )
-        if negative_prompts:
-            kwargs["negative_prompt"] = negative_prompts
+        # FLUX does not support negative prompts — ignored
         images = pipe(**kwargs).images
+        elapsed = __import__("time").monotonic() - t0
+        logger.info(f"Diffusers generation complete — {len(images)} image(s) in {elapsed:.1f}s")
         return [_pil_to_bytes(img) for img in images]
 
     def unload_models(self):

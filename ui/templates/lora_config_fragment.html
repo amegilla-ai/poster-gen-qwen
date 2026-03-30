@@ -1,0 +1,27 @@
+<form hx-post="/admin/lora/save"
+      hx-target="#lora-config"
+      hx-swap="innerHTML">
+
+  {% if saved %}
+  <div style="font-size:0.65rem; color:var(--success); margin-bottom:0.75rem;">✓ Saved</div>
+  {% endif %}
+
+  {% for key, label, field_name in [
+      ("image_prompt", "Design LoRA (image-prompt)", "image_prompt_path"),
+      ("layout",       "Layout LoRA",                "layout_path")
+  ] %}
+  <div style="margin-bottom:0.75rem;">
+    <div style="font-size:0.6rem; color:var(--muted); letter-spacing:0.08em; text-transform:uppercase; margin-bottom:0.25rem;">{{ label }}</div>
+    <div style="display:flex; gap:0.4rem; align-items:center;">
+      <input type="text" name="{{ field_name }}" id="lora-{{ key }}"
+             value="{{ lora.get(key, '') }}"
+             placeholder="/path/to/checkpoint-NNN"
+             style="margin-bottom:0; flex:1;">
+      <button type="button" class="btn ghost" style="font-size:0.6rem; padding:0.45rem 0.7rem; flex-shrink:0; white-space:nowrap;"
+        onclick="openBrowser('lora-{{ key }}', 'lora-{{ key }}')">Browse</button>
+    </div>
+  </div>
+  {% endfor %}
+
+  <button type="submit" class="btn primary" style="font-size:0.65rem; margin-top:0.25rem;">Save LoRA paths</button>
+</form>

@@ -1,0 +1,46 @@
+<div style="font-size:0.65rem; color:var(--muted); margin-bottom:0.5rem; word-break:break-all;">
+  {{ current }}
+</div>
+
+<div style="max-height:320px; overflow-y:auto; border:1px solid var(--rule); border-radius:3px; background:white;">
+
+  <!-- Up a level -->
+  {% if current != parent %}
+  <div style="display:flex; align-items:center; gap:0.5rem; padding:0.4rem 0.6rem;
+              border-bottom:1px solid var(--rule); cursor:pointer; font-size:0.68rem; color:var(--muted);"
+    hx-get="/admin/browse?path={{ parent | urlencode }}&field={{ field }}"
+    hx-target="#browser-body"
+    hx-swap="innerHTML">
+    ↑ ..
+  </div>
+  {% endif %}
+
+  {% for entry in entries %}
+  <div style="display:flex; align-items:center; justify-content:space-between;
+              padding:0.35rem 0.6rem; border-bottom:1px solid var(--rule);
+              font-size:0.68rem; {% if loop.last %}border-bottom:none;{% endif %}">
+    <span style="display:flex; align-items:center; gap:0.5rem; flex:1; min-width:0;">
+      {% if entry.is_dir %}
+      <span style="color:var(--accent); cursor:pointer; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+        hx-get="/admin/browse?path={{ entry.path | urlencode }}&field={{ field }}"
+        hx-target="#browser-body"
+        hx-swap="innerHTML">
+        📁 {{ entry.name }}
+      </span>
+      {% else %}
+      <span style="color:var(--muted); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+        {{ entry.name }}
+      </span>
+      {% endif %}
+    </span>
+    {% if entry.is_dir %}
+    <button type="button" class="btn ghost" style="font-size:0.58rem; padding:0.15rem 0.5rem; flex-shrink:0; margin-left:0.5rem;"
+      onclick="selectPath('{{ entry.path }}', '{{ field }}')">Select</button>
+    {% endif %}
+  </div>
+  {% endfor %}
+
+  {% if not entries %}
+  <div style="padding:1rem; font-size:0.65rem; color:var(--muted); text-align:center;">Empty directory</div>
+  {% endif %}
+</div>

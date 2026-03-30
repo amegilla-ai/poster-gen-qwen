@@ -1,4 +1,5 @@
 """Amegilla v2 — FastAPI + HTMX"""
+import os
 import sys
 import uuid
 import json
@@ -11,6 +12,10 @@ root_path = Path(__file__).resolve().parents[1]
 if str(root_path) not in sys.path:
     sys.path.insert(0, str(root_path))
 
+# Load .env into environment before importing config
+from utilities.start_models import load_env
+load_env()
+
 from fastapi import FastAPI, Request, Form, UploadFile, File, BackgroundTasks
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,7 +26,7 @@ from generation.pipeline_postrender import main as pipeline_postrender
 
 app = FastAPI(title="Amegilla Poster v2")
 app.mount("/static", StaticFiles(directory="static"), name="static")
-app.mount("/posters", StaticFiles(directory="posters"), name="posters")
+app.mount("/posters", StaticFiles(directory=str(root_path / "posters")), name="posters")
 templates = Jinja2Templates(directory="templates")
 templates.env.filters["fromjson"] = json.loads
 
@@ -48,11 +53,21 @@ def add_log(msg: str):
         ADMIN_LOG.pop()
 
 
-def _check_alive(port: int) -> bool:
+def _check_alive(port) -> bool:
+    if not port:
+        return False
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             return True
     except OSError:
+        return False
+
+
+def _diffusers_loaded() -> bool:
+    try:
+        from generation.background_generation_diffusers import _PIPELINE
+        return _PIPELINE is not None
+    except Exception:
         return False
 
 
@@ -106,6 +121,10 @@ def build_poster_json(data: dict) -> dict:
 async def step_describe(request: Request):
     return templates.TemplateResponse("step_describe.html", {"request": request})
 
+@app.get("/upload-json", response_class=HTMLResponse)
+async def upload_json(request: Request):
+    return templates.TemplateResponse("upload_json.html", {"request": request})
+
 @app.get("/step/vibe", response_class=HTMLResponse)
 async def step_vibe(request: Request):
     return templates.TemplateResponse("step_vibe.html", {"request": request})
@@ -113,7 +132,7 @@ async def step_vibe(request: Request):
 @app.post("/step/vibe/generate", response_class=HTMLResponse)
 async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: str = Form("Instagram Portrait")):
     from utilities.llm_client import LLMClient
-    from utilities.config import VLLM_BASE_MODEL
+    from utilities.config import LLM_BASE_MODEL
     from pathlib import Path
 
     prompt_path = Path(__file__).resolve().parents[1] / "prompts" / "0_vibe_prompt.txt"
@@ -121,7 +140,7 @@ async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: 
     user_message = prompt + "\n\nUser input:\n" + vibe
 
     client = LLMClient()
-    response = client.generate(prompt=user_message, model=VLLM_BASE_MODEL, temperature=0.8, max_tokens=1000)
+    response = client.generate(prompt=user_message, model=LLM_BASE_MODEL, temperature=0.8, max_tokens=2000)
     suggested = client.parse_json_response(response)
 
     return templates.TemplateResponse("step_vibe_result.html", {
@@ -170,7 +189,7 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
     poster_json = build_poster_json(data)
     poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": []}
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type}
     background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
     add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type})")
 
@@ -185,7 +204,7 @@ async def regenerate(request: Request, background_tasks: BackgroundTasks,
     poster_json["poster_id"] = str(uuid.uuid4())
     poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": []}
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type}
     background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
     add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type})")
 
@@ -198,6 +217,7 @@ async def job_status(request: Request, poster_id: str):
         return templates.TemplateResponse("results.html", {
             "request": request, "poster_id": poster_id,
             "result": job.get("result"), "num_variants": job.get("num_variants", 1),
+            "pipeline_type": job.get("pipeline_type", "standard"),
             "poster_json": json.dumps(job.get("poster_json", {}), indent=2),
         })
     return templates.TemplateResponse("status_fragment.html", {
@@ -239,20 +259,39 @@ async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, nu
         if pipeline_type == "postrender":
             result = await asyncio.to_thread(
                 pipeline_postrender, poster_input=poster_json,
-                output_path=f"posters/{poster_id}.png", on_stage=on_stage,
+                output_path=str(root_path / "posters" / f"{poster_id}.png"), on_stage=on_stage,
                 num_variants=num_variants, on_variant_done=on_variant_done,
             )
+        elif pipeline_type == "compare":
+            # Run LoRA then base model sequentially to avoid concurrent diffusers OOM
+            from utilities.config import LLM_BASE_MODEL
+            results = []
+            for kwargs in [
+                dict(poster_input={**poster_json, "poster_id": poster_id + "_lora"},
+                     output_path=str(root_path / "posters" / f"{poster_id}_lora.png"),
+                     on_stage=on_stage, on_variant_done=on_variant_done),
+                dict(poster_input={**poster_json, "poster_id": poster_id + "_base"},
+                     output_path=str(root_path / "posters" / f"{poster_id}_base.png"),
+                     on_stage=on_stage, on_variant_done=on_variant_done,
+                     design_model=LLM_BASE_MODEL, layout_model=LLM_BASE_MODEL),
+            ]:
+                try:
+                    r = await asyncio.to_thread(pipeline_main, **kwargs)
+                    results.append(str(r))
+                except Exception as e:
+                    results.append(str(e))
+            result = results
         elif num_variants > 1:
             result = await asyncio.to_thread(
                 pipeline_main, poster_input=poster_json,
-                output_path=f"posters/{poster_id}.png",
+                output_path=str(root_path / "posters" / f"{poster_id}.png"),
                 num_variants=num_variants, on_stage=on_stage,
                 on_variant_done=on_variant_done,
             )
         else:
             result = await asyncio.to_thread(
                 pipeline_main, poster_input=poster_json,
-                output_path=f"posters/{poster_id}.png", on_stage=on_stage,
+                output_path=str(root_path / "posters" / f"{poster_id}.png"), on_stage=on_stage,
             )
 
         JOBS[poster_id]["status"] = "complete"
@@ -268,16 +307,48 @@ async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, nu
 
 # ── Admin ──
 
+SETTINGS_KEYS = [
+    "LLM_BACKEND",
+    "VLLM_ENDPOINT", "VLLM_BASE_MODEL",
+    "VLLM_GPU_MEMORY_UTILIZATION", "VLLM_MAX_MODEL_LEN", "VLLM_MAX_NUM_SEQS", "VLLM_MAX_NUM_BATCHED_TOKENS", "VLLM_QUANTIZATION", "VLLM_DTYPE", "VLLM_ATTENTION_BACKEND",
+    "LLAMACPP_ENDPOINT", "LLAMACPP_MODEL", "LLAMACPP_MMPROJ", "LLAMACPP_HOST", "LLAMACPP_PORT",
+    "LLAMACPP_N_GPU_LAYERS", "LLAMACPP_CTX_SIZE", "LLAMACPP_BATCH_SIZE", "LLAMACPP_UB_SIZE",
+    "LLAMACPP_N_PARALLEL", "LLAMACPP_FLASH_ATTN", "LLAMACPP_NO_MMAP",
+    "LORA_IMAGE_PROMPT", "LORA_LAYOUT",
+    "IMAGE_BACKEND", "COMFYUI_URL", "DIFFUSERS_MODEL_ID", "DIFFUSERS_NUM_STEPS", "PARALLEL_IMAGE_LAYOUT",
+    "DESIGN_TEMPERATURE", "DESIGN_TOP_P", "DESIGN_TOP_K", "DESIGN_MAX_TOKENS", "DESIGN_PRESENCE_PENALTY",
+    "LAYOUT_TEMPERATURE", "LAYOUT_TOP_P", "LAYOUT_TOP_K", "LAYOUT_MAX_TOKENS",
+    "TYPOGRAPHY_TEMPERATURE", "TYPOGRAPHY_MAX_TOKENS", "LLM_BASE_MODEL",
+    "VLM_TEMPERATURE", "VLM_TOP_P", "VLM_TOP_K", "VLM_MAX_TOKENS",
+    "ENABLE_CACHE", "ENABLE_VLM", "LLM_REQUEST_TIMEOUT", "COMFYUI_REQUEST_TIMEOUT",
+    "VLM_REQUEST_TIMEOUT", "MULTIMODAL_MAX_IMAGE_SIZE", "MULTIMODAL_IMAGE_QUALITY",
+]
+
+def _current_settings() -> dict:
+    import utilities.config as cfg
+    return {k: str(getattr(cfg, k, os.getenv(k, ""))) for k in SETTINGS_KEYS}
+
 @app.get("/admin", response_class=HTMLResponse)
 async def admin(request: Request):
-    for m in MODELS.values():
-        m["status"] = "running" if _check_alive(m["port"]) else "stopped"
-    return templates.TemplateResponse("admin.html", {"request": request, "models": MODELS, "log": ADMIN_LOG, "stage_options": list(MODELS.keys())})
+    from utilities.start_models import load_lora_config
+    for m_id, m in MODELS.items():
+        if m_id == "diffusers":
+            m["status"] = "running" if _diffusers_loaded() else "stopped"
+        else:
+            m["status"] = "running" if _check_alive(m["port"]) else "stopped"
+    return templates.TemplateResponse("admin.html", {
+        "request": request, "models": MODELS, "log": ADMIN_LOG,
+        "stage_options": list(MODELS.keys()), "lora": load_lora_config(),
+        "settings": _current_settings(), "jobs": JOBS,
+    })
 
 @app.get("/admin/model/status", response_class=HTMLResponse)
 async def model_status_refresh(request: Request):
-    for m in MODELS.values():
-        m["status"] = "running" if _check_alive(m["port"]) else "stopped"
+    for m_id, m in MODELS.items():
+        if m_id == "diffusers":
+            m["status"] = "running" if _diffusers_loaded() else "stopped"
+        else:
+            m["status"] = "running" if _check_alive(m["port"]) else "stopped"
     return templates.TemplateResponse("model_list_fragment.html", {"request": request, "models": MODELS})
 
 @app.post("/admin/model/{model_id}/{action}", response_class=HTMLResponse)
@@ -292,13 +363,31 @@ async def model_action(request: Request, model_id: str, action: str):
                 model["status"] = "starting"
                 add_log(f"Starting {model['name']} on port {model['port']}")
         elif action == "stop":
-            subprocess.run(["fuser", "-k", f"{model['port']}/tcp"], capture_output=True)
+            if model_id == "diffusers":
+                from generation.background_generation_diffusers import unload_pipeline
+                unload_pipeline()
+            elif model["port"]:
+                subprocess.run(["fuser", "-k", f"{model['port']}/tcp"], capture_output=True)
             model["status"] = "stopped"
             add_log(f"Stopped {model['name']}")
-    for m in MODELS.values():
+    for m_id, m in MODELS.items():
         if m["status"] not in ("stopped", "starting"):
-            m["status"] = "running" if _check_alive(m["port"]) else "stopped"
+            if m_id == "diffusers":
+                m["status"] = "running" if _diffusers_loaded() else "stopped"
+            else:
+                m["status"] = "running" if _check_alive(m["port"]) else "stopped"
     return templates.TemplateResponse("model_list_fragment.html", {"request": request, "models": MODELS})
+
+@app.get("/admin/job/{poster_id}/log", response_class=HTMLResponse)
+async def job_log(request: Request, poster_id: str):
+    from pathlib import Path
+    summary_file = Path(__file__).resolve().parents[1] / "logs" / f"{poster_id}.summary.log"
+    lines = summary_file.read_text().splitlines() if summary_file.exists() else ["No log yet"]
+    job = JOBS.get(poster_id, {})
+    still_running = job.get("status") not in ("done", "error", None)
+    return templates.TemplateResponse("job_log_fragment.html", {
+        "request": request, "lines": lines, "poster_id": poster_id, "still_running": still_running,
+    })
 
 @app.get("/admin/log", response_class=HTMLResponse)
 async def admin_log(request: Request):
@@ -309,3 +398,56 @@ async def clear_log(request: Request):
     ADMIN_LOG.clear()
     add_log("Log cleared")
     return templates.TemplateResponse("log_fragment.html", {"request": request, "log": ADMIN_LOG})
+
+@app.post("/admin/settings/save", response_class=HTMLResponse)
+async def settings_save(request: Request):
+    from utilities.start_models import save_env_vars
+    form = await request.form()
+    # Only save keys that were actually submitted with a non-empty value
+    updates = {k: v for k in SETTINGS_KEYS if (v := form.get(k, "")) != ""}
+    save_env_vars(updates)
+    # Reload config module so values take effect without restart
+    import importlib, utilities.config as cfg
+    importlib.reload(cfg)
+    add_log("Settings saved")
+    return templates.TemplateResponse("settings_fragment.html", {
+        "request": request, "s": _current_settings(), "saved": True,
+    })
+
+@app.post("/admin/lora/save", response_class=HTMLResponse)
+async def lora_save(request: Request,
+                    image_prompt_path: str = Form(""),
+                    layout_path: str = Form(""),
+                    vlm_path: str = Form("")):
+    from utilities.start_models import save_lora_config
+    config = {
+        "image_prompt": image_prompt_path.strip(),
+        "layout":       layout_path.strip(),
+        "vlm":          vlm_path.strip(),
+    }
+    save_lora_config(config)
+    add_log("LoRA config saved")
+    return templates.TemplateResponse("lora_config_fragment.html", {
+        "request": request, "lora": config, "saved": True,
+    })
+
+@app.get("/admin/browse", response_class=HTMLResponse)
+async def browse(request: Request, path: str = "/", field: str = ""):
+    import os
+    p = Path(path).expanduser().resolve()
+    if not p.exists() or not p.is_dir():
+        p = Path.home()
+    entries = []
+    try:
+        for item in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            entries.append({"name": item.name, "path": str(item), "is_dir": item.is_dir()})
+    except PermissionError:
+        pass
+    parent = str(p.parent) if p != p.parent else str(p)
+    return templates.TemplateResponse("browse_fragment.html", {
+        "request": request,
+        "current": str(p),
+        "parent": parent,
+        "entries": entries,
+        "field": field,
+    })

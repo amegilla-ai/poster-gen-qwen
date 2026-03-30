@@ -8,12 +8,15 @@ from io import BytesIO
 
 from utilities.config import FONTS_DIR
 
+# Point fontconfig at fonts.conf — override via FONTS_CONF env var if needed
+_fontconfig_path = Path(os.environ.get('FONTS_CONF', str(FONTS_DIR / "fonts.conf")))
+if not _fontconfig_path.exists():
+    raise FileNotFoundError(f"fonts.conf not found at {_fontconfig_path}")
+os.environ['FONTCONFIG_FILE'] = str(_fontconfig_path)
+
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo
-
-fontconfig_file = FONTS_DIR / "fonts.conf"
-os.environ['FONTCONFIG_FILE'] = str(fontconfig_file)
 
 from fonts.font_builder import get_font, make_font_desc, FontEntry
 
@@ -51,6 +54,15 @@ def _load_fonts():
     global _FONT_LIBRARY_CACHE, _FONTS_REGISTERED
     if _FONT_LIBRARY_CACHE is not None:
         return _FONT_LIBRARY_CACHE
+
+    # Reuse pipeline's cache if already built in this process
+    try:
+        import generation.pipeline as _pipe
+        if _pipe._FONT_LIBRARY_CACHE is not None:
+            _FONT_LIBRARY_CACHE = _pipe._FONT_LIBRARY_CACHE
+            return _FONT_LIBRARY_CACHE
+    except Exception:
+        pass
 
     from fonts.font_builder import build_font_library
     project_root = Path(__file__).resolve().parents[1]
@@ -555,7 +567,13 @@ def render_poster_cairo(
     bbox_line_width=2,
     render_svg=True,
     svg_background_path="/rendered/svg/",
+    log_fn=None,
 ):
+    def _log(msg):
+        print(msg)
+        if log_fn:
+            log_fn(msg)
+
     font_library = _load_fonts()
     output_bytes_list = []
 
@@ -575,29 +593,22 @@ def render_poster_cairo(
                 text = element["text"]
                 font_info = element.get("font", {})
                 family = font_info.get("family", "Archivo Black")
-                
-                # DEBUG: Print what LLM returned
-                print(f"\n[FONT DEBUG] Text: '{text[:30]}'")
-                print(f"[FONT DEBUG] font_info from LLM: {font_info}")
-                
-                # Build style dict for Pango
+
                 requested_style = {
                     "weight": font_info.get("weight", "normal"),
                     "style": font_info.get("style", "normal"),
                     "stretch": font_info.get("stretch", "normal"),
                     "variant": font_info.get("variant", "normal"),
                 }
-                print(f"[FONT DEBUG] requested_style: {requested_style}")
 
                 color = _normalize_color(element.get("color", [1, 1, 1]))
-                
-                # DEBUG: Try to get font
+                color_hex = "#{:02x}{:02x}{:02x}".format(
+                    int(color[0]*255), int(color[1]*255), int(color[2]*255))
+
                 try:
                     font_entry = get_font(font_library, family, "Regular")
-                    print(f"[FONT DEBUG] Found font: {font_entry.family} at {font_entry.path}")
                 except Exception as e:
-                    print(f"[FONT DEBUG] ERROR getting font '{family}': {e}")
-                    print(f"[FONT DEBUG] Available families: {list(font_library.keys())[:10]}")
+                    _log(f"Render ERROR: font '{family}' not found — {e}. Available: {list(font_library.keys())[:10]}")
                     raise
 
                 norm_x0, norm_y0, norm_x1, norm_y1 = element["bbox"]
@@ -607,6 +618,22 @@ def render_poster_cairo(
                 y2 = norm_y1 / normalized_size * height
                 box_w = x2 - x1
                 box_h = y2 - y1
+
+                layout_type = element.get("layout", "straight")
+                font_size_ratio = element.get("font_size_ratio", 0.8)
+                # Approximate initial font size the same way the layout engines do
+                num_lines = max(text.count("\n") + 1, 1)
+                approx_font_size = max(1, int((box_h / num_lines) * font_size_ratio))
+
+                _log(
+                    f"Render element {element.get('order', '?')} ({element.get('role', '?')}): "
+                    f"'{text[:40]}{'…' if len(text)>40 else ''}' | "
+                    f"font={font_entry.family} weight={requested_style['weight']} | "
+                    f"color={color_hex} | layout={layout_type} | "
+                    f"bbox=[{norm_x0},{norm_y0},{norm_x1},{norm_y1}] "
+                    f"({int(box_w)}x{int(box_h)}px) | "
+                    f"~font_size={approx_font_size}px (ratio={font_size_ratio})"
+                )
 
                 if show_bboxes:
                     cr.save()
@@ -623,16 +650,15 @@ def render_poster_cairo(
                     bg_color = _normalize_color(text_bg.get("color", [0, 0, 0]))
                     bg_opacity = text_bg.get("opacity", 0.7)
                     bg_padding = text_bg.get("padding", 10)
-                    
                     cr.set_source_rgba(bg_color[0], bg_color[1], bg_color[2], bg_opacity)
-                    cr.rectangle(x1 - bg_padding, y1 - bg_padding, 
+                    cr.rectangle(x1 - bg_padding, y1 - bg_padding,
                                box_w + 2*bg_padding, box_h + 2*bg_padding)
                     cr.fill()
                     cr.restore()
 
                 params = {
-                    "layout":              element.get("layout", "straight"),
-                    "font_size_ratio":     element.get("font_size_ratio", 0.8),
+                    "layout":              layout_type,
+                    "font_size_ratio":     font_size_ratio,
                     "rotation":            element.get("rotation", 0),
                     "sagitta_fraction":    element.get("sagitta_fraction", 0.25),
                     "max_letter_rotation": element.get("max_letter_rotation", 10),
@@ -645,7 +671,7 @@ def render_poster_cairo(
                     "start_angle":         element.get("start_angle", -90),
                     "alignment":           element.get("alignment", "center"),
                     "effects":             element.get("effects", {}),
-                    "style":               requested_style,  # Pass requested font style (string or dict)
+                    "style":               requested_style,
                 }
 
                 if "curve_strength" in element:
@@ -659,7 +685,8 @@ def render_poster_cairo(
                 cr.restore()
 
             except Exception as e:
-                print(f"[ERROR] Failed to render '{element.get('text', 'unknown')}': {e}")
+                _log(f"Render ERROR: failed to render element {element.get('order','?')} "
+                     f"'{element.get('text', '')[:40]}': {e}")
                 continue
 
         buf = BytesIO()
@@ -674,7 +701,7 @@ def render_poster_cairo(
         output_path = os.path.join(output_dir, f"{output_prefix}_{poster_id}.png")
         with open(output_path, "wb") as f:
             f.write(png_bytes)
-        print(f"Saved PNG to: {output_path}")
+        _log(f"Render: saved PNG → {output_path}")
 
         if render_svg:
             try:

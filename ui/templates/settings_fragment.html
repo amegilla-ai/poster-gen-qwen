@@ -1,0 +1,178 @@
+<form hx-post="/admin/settings/save" hx-target="#settings-panel" hx-swap="innerHTML">
+
+  {% if saved %}
+  <div style="font-size:0.65rem; color:var(--success); margin-bottom:0.75rem;">✓ Saved — restart services for changes to take effect</div>
+  {% endif %}
+
+  {% macro field(label, name, value, type="text", hint="") %}
+  <div style="margin-bottom:0.6rem;">
+    <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">{{ label }}</div>
+    <input type="{{ type }}" name="{{ name }}" value="{{ value }}" style="margin-bottom:0;">
+    {% if hint %}<div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">{{ hint }}</div>{% endif %}
+  </div>
+  {% endmacro %}
+
+  {% macro path_field(label, name, value, hint="") %}
+  <div style="margin-bottom:0.6rem;">
+    <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">{{ label }}</div>
+    <div style="display:flex; gap:0.4rem; align-items:center;">
+      <input type="text" name="{{ name }}" id="settings-{{ name }}" value="{{ value }}"
+             placeholder="/path/to/..." style="margin-bottom:0; flex:1;">
+      <button type="button" class="btn ghost" style="font-size:0.6rem; padding:0.45rem 0.7rem; flex-shrink:0; white-space:nowrap;"
+        onclick="openBrowser('settings-{{ name }}', 'settings-{{ name }}')">Browse</button>
+    </div>
+    {% if hint %}<div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">{{ hint }}</div>{% endif %}
+  </div>
+  {% endmacro %}
+
+  {% macro toggle(label, name, value, hint="") %}
+  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.6rem;">
+    <div>
+      <div style="font-size:0.6rem; color:var(--muted);">{{ label }}</div>
+      {% if hint %}<div style="font-size:0.58rem; color:var(--muted); margin-top:0.1rem;">{{ hint }}</div>{% endif %}
+    </div>
+    <select name="{{ name }}" style="width:auto; margin-bottom:0; font-size:0.68rem;">
+      <option value="true"  {% if value == "true"  %}selected{% endif %}>Enabled</option>
+      <option value="false" {% if value == "false" %}selected{% endif %}>Disabled</option>
+    </select>
+  </div>
+  {% endmacro %}
+
+  {% macro section(id, label) %}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      {{ label }} <span style="opacity:0.5; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+  {% endmacro %}
+
+  {# ── vLLM ── #}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      vLLM <span style="opacity:0.4; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+      {{ field("Endpoint", "VLLM_ENDPOINT", s.VLLM_ENDPOINT) }}
+      {{ field("Base model", "VLLM_BASE_MODEL", s.VLLM_BASE_MODEL, hint="HuggingFace model ID e.g. QuantTrio/Qwen3.5-9B-AWQ") }}
+      {{ field("LoRA adapter name — design", "LORA_IMAGE_PROMPT", s.LORA_IMAGE_PROMPT, hint="Model field value sent to vLLM") }}
+      {{ field("LoRA adapter name — layout", "LORA_LAYOUT", s.LORA_LAYOUT) }}
+      <hr>
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">Server launch params</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("GPU memory utilisation", "VLLM_GPU_MEMORY_UTILIZATION", s.VLLM_GPU_MEMORY_UTILIZATION, "number", hint="0.0–1.0") }}
+        {{ field("Quantization", "VLLM_QUANTIZATION", s.VLLM_QUANTIZATION, hint="awq_marlin (faster, no LoRA) or awq (LoRA compatible)") }}
+        {{ field("Dtype", "VLLM_DTYPE", s.VLLM_DTYPE, hint="float16 for awq, bfloat16 for awq_marlin (leave blank for auto)") }}
+        {{ field("Attention backend", "VLLM_ATTENTION_BACKEND", s.VLLM_ATTENTION_BACKEND, hint="flashinfer or leave blank for auto") }}
+        {{ field("Max model len (tokens)", "VLLM_MAX_MODEL_LEN", s.VLLM_MAX_MODEL_LEN, "number") }}
+        {{ field("Max num seqs", "VLLM_MAX_NUM_SEQS", s.VLLM_MAX_NUM_SEQS, "number") }}
+        {{ field("Max batched tokens", "VLLM_MAX_NUM_BATCHED_TOKENS", s.VLLM_MAX_NUM_BATCHED_TOKENS, "number") }}
+      </div>
+    </div>
+  </details>
+
+  {# ── Image generation ── #}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      Image generation <span style="opacity:0.4; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+      <div style="margin-bottom:0.6rem;">
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">Backend</div>
+        <select name="IMAGE_BACKEND" style="margin-bottom:0;">
+          <option value="comfyui"   {% if s.IMAGE_BACKEND == "comfyui"   %}selected{% endif %}>ComfyUI</option>
+          <option value="diffusers" {% if s.IMAGE_BACKEND == "diffusers" %}selected{% endif %}>Diffusers</option>
+        </select>
+      </div>
+      {{ field("ComfyUI URL", "COMFYUI_URL", s.COMFYUI_URL) }}
+      <div style="margin-bottom:0.6rem;">
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">Diffusers model</div>
+        <select name="DIFFUSERS_MODEL_ID" style="margin-bottom:0.15rem;">
+          <option value="black-forest-labs/FLUX.1-schnell" {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.1-schnell" %}selected{% endif %}>FLUX.1-schnell (fast, Apache 2.0)</option>
+          <option value="black-forest-labs/FLUX.1-dev"     {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.1-dev"     %}selected{% endif %}>FLUX.1-dev (quality, non-commercial)</option>
+          <option value="black-forest-labs/FLUX.2-klein-9B" {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.2-klein-9B" %}selected{% endif %}>FLUX.2 Klein 9B</option>
+          <option value="stabilityai/stable-diffusion-xl-base-1.0" {% if s.DIFFUSERS_MODEL_ID == "stabilityai/stable-diffusion-xl-base-1.0" %}selected{% endif %}>Stable Diffusion XL</option>
+          <option value="custom" {% if s.DIFFUSERS_MODEL_ID not in ["black-forest-labs/FLUX.1-schnell","black-forest-labs/FLUX.1-dev","black-forest-labs/FLUX.2-klein-9B","stabilityai/stable-diffusion-xl-base-1.0"] %}selected{% endif %}>Custom…</option>
+        </select>
+        <input type="text" name="DIFFUSERS_MODEL_ID" id="diffusers-model-custom"
+               value="{{ s.DIFFUSERS_MODEL_ID }}"
+               placeholder="org/model-id"
+               style="margin-bottom:0; font-size:0.65rem;">
+        <div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">Custom HuggingFace model ID — overrides dropdown selection above</div>
+      </div>
+      {{ toggle("Parallel image + layout", "PARALLEL_IMAGE_LAYOUT", s.PARALLEL_IMAGE_LAYOUT, hint="Run diffusers batch and layout LLM concurrently (experimental)") }}
+    </div>
+  </details>
+
+  {# ── Sampling ── #}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      Sampling <span style="opacity:0.4; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">Design (LoRA 1)</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("Temperature", "DESIGN_TEMPERATURE", s.DESIGN_TEMPERATURE, "number") }}
+        {{ field("Top-p", "DESIGN_TOP_P", s.DESIGN_TOP_P, "number") }}
+        {{ field("Top-k", "DESIGN_TOP_K", s.DESIGN_TOP_K, "number") }}
+        {{ field("Max tokens", "DESIGN_MAX_TOKENS", s.DESIGN_MAX_TOKENS, "number") }}
+        {{ field("Presence penalty", "DESIGN_PRESENCE_PENALTY", s.DESIGN_PRESENCE_PENALTY, "number") }}
+      </div>
+
+      <hr>
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">Layout (LoRA 2)</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("Temperature", "LAYOUT_TEMPERATURE", s.LAYOUT_TEMPERATURE, "number") }}
+        {{ field("Top-p", "LAYOUT_TOP_P", s.LAYOUT_TOP_P, "number") }}
+        {{ field("Top-k", "LAYOUT_TOP_K", s.LAYOUT_TOP_K, "number") }}
+        {{ field("Max tokens", "LAYOUT_MAX_TOKENS", s.LAYOUT_MAX_TOKENS, "number") }}
+      </div>
+
+      <hr>
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">Typography</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("Temperature", "TYPOGRAPHY_TEMPERATURE", s.TYPOGRAPHY_TEMPERATURE, "number") }}
+        {{ field("Max tokens", "TYPOGRAPHY_MAX_TOKENS", s.TYPOGRAPHY_MAX_TOKENS, "number") }}
+      </div>
+
+      <hr>
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">VLM</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("Temperature", "VLM_TEMPERATURE", s.VLM_TEMPERATURE, "number") }}
+        {{ field("Top-p", "VLM_TOP_P", s.VLM_TOP_P, "number") }}
+        {{ field("Top-k", "VLM_TOP_K", s.VLM_TOP_K, "number") }}
+        {{ field("Max tokens", "VLM_MAX_TOKENS", s.VLM_MAX_TOKENS, "number") }}
+      </div>
+    </div>
+  </details>
+
+  {# ── Timeouts & cache ── #}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      Timeouts &amp; cache <span style="opacity:0.4; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+      {{ toggle("LLM response cache", "ENABLE_CACHE", s.ENABLE_CACHE) }}
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("LLM timeout (s)", "LLM_REQUEST_TIMEOUT", s.LLM_REQUEST_TIMEOUT, "number") }}
+        {{ field("ComfyUI timeout (s)", "COMFYUI_REQUEST_TIMEOUT", s.COMFYUI_REQUEST_TIMEOUT, "number") }}
+        {{ field("VLM timeout (s)", "VLM_REQUEST_TIMEOUT", s.VLM_REQUEST_TIMEOUT, "number") }}
+        {{ field("Multimodal max image size (px)", "MULTIMODAL_MAX_IMAGE_SIZE", s.MULTIMODAL_MAX_IMAGE_SIZE, "number") }}
+        {{ field("Multimodal JPEG quality", "MULTIMODAL_IMAGE_QUALITY", s.MULTIMODAL_IMAGE_QUALITY, "number") }}
+      </div>
+    </div>
+  </details>
+
+  <button type="submit" class="btn primary" style="font-size:0.65rem; margin-top:0.5rem;">Save settings</button>
+
+</form>

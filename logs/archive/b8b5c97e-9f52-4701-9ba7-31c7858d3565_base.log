@@ -1,0 +1,77 @@
+Pipeline b8b5c97e-9f52-4701-9ba7-31c7858d3565_base started.
+2026-03-29 22:52:45.314742
+2026-03-29 22:52:45.315426: Starting: {
+  "poster_id": "b8b5c97e-9f52-4701-9ba7-31c7858d3565_base",
+  "canvas": {
+    "width": 1080,
+    "height": 1080,
+    "orientation": "square"
+  },
+  "style": {
+    "poster_style": [
+      "Psychedelic Art",
+      "Art Nouveau",
+      "Art Nouveau",
+      "Psychedelic Art"
+    ],
+    "design_context": "Base Style: Art Nouveau style: Use sinuous, flowing organic lines and 'whiplash' curves. Intricate floral borders and botanical motifs. Use warm, muted earth tones like cream and olive.\nTypography Requirements: Typography should be curved or 'arc' style, integrated into the ornamental frame. Swirling, fluid display type with high contrast and dripping edges. Playful, chaotic, and hypnotic."
+  },
+  "background_description": "A surreal night scene where a giant analog clock is physically melting into a pool of liquid chrome on a rooftop. Above, the sky is a swirling vortex of saturated electric blues, pinks, and yellows, streaked with lightning that looks like flowing hair. Silhouettes of band members with glowing, distorted instruments stand on the edge of the melting clock, playing into the void. The atmosphere is thick with haze and bioluminescent spores floating in the air, creating a sense of dizzying motion and impossible physics.",
+  "elements": [
+    {
+      "text": "MELT THE CLOCK, CATCH THE SKY",
+      "order": 0,
+      "role": "headline",
+      "word_count": 6,
+      "chars_count": 29,
+      "lines": 1
+    },
+    {
+      "text": "A phantom performance in the electric dreams of the Seventies.",
+      "order": 1,
+      "role": "subheading",
+      "word_count": 10,
+      "chars_count": 62,
+      "lines": 1
+    },
+    {
+      "text": "When reality dissolves, the show begins.\r\nNo venue, no time, no end.\r\nOnly the sound of static and the taste of neon.",
+      "order": 2,
+      "role": "body",
+      "word_count": 22,
+      "chars_count": 117,
+      "lines": 3
+    },
+    {
+      "text": "Enter the void before it arrives.",
+      "order": 3,
+      "role": "tagline",
+      "word_count": 6,
+      "chars_count": 33,
+      "lines": 1
+    }
+  ]
+}
+2026-03-29 22:52:45.316052: Design: start
+2026-03-29 22:54:26.425002: Design: done in 101.1s — style_tags: ['art nouveau', 'organic flow', 'whiplash curves', 'botanical motifs', 'vintage print']
+2026-03-29 22:54:26.431898: Image generation: start — 1080x1080
+2026-03-29 22:54:26.431969: Layout: start
+2026-03-29 22:54:26.433220: Image prompt: Art Nouveau poster, sinuous whiplash curves, intricate floral borders, botanical motifs, warm muted earth tones like cream and olive. A surreal night scene where a giant analog clock is physically melting into a pool of liquid chrome on a rooftop. Above, the sky is a swirling vortex of saturated electric blues, pinks, and yellows, streaked with lightning that looks like flowing hair. Silhouettes of band members with glowing distorted instruments stand on the edge of the melting clock, playing into the void. The atmosphere is thick with haze and bioluminescent spores floating in the air, creating a sense of dizzying motion and impossible physics. Strong vertical thrust from the clock tower merging downward into the chrome pool, diagonal leading lines from the lightning streaks piercing the organic frame edges. Negative space carved by the swirling sky occupies the upper two-thirds, while the heavy dark mass of the melting clock anchors the lower third. Lighting originates from the internal glow of the bioluminescent spores and the electric sky, casting soft diffuse shadows against the organic curves. Tonal contrast zones shift from deep shadowed olive in the foreground to vibrant neon highlights on the chrome surface. Surface textures include delicate hand-drawn linework, stippled halftone dots for atmospheric haze, and smooth gradients mimicking etching ink, all bound by an ornate vine border wrapping the composition. Color palette: rgb(183,173,137), rgb(45,56,114), rgb(242,89,165). No text, no typography, no letters, no words, no signatures.
+2026-03-29 22:56:02.075430: Image generation: done in 95.6s
+2026-03-29 22:56:49.038752: Layout: done in 142.6s — 4 elements
+2026-03-29 22:56:49.039366: VLM analysis: start
+2026-03-29 22:57:36.760022: VLM element 0 (headline): bbox [150, 120, 930, 280] → [150, 120, 930, 280], color → [0.15, 0.12, 0.08, 1.0]
+2026-03-29 22:57:36.760144: VLM element 1 (subheading): bbox [180, 350, 900, 450] → [180, 350, 900, 450], color → [0.15, 0.12, 0.08, 1.0]
+2026-03-29 22:57:36.760189: VLM element 2 (body): bbox [100, 550, 980, 850] → [100, 550, 980, 850], color → [0.92, 0.88, 0.75, 1.0]
+2026-03-29 22:57:36.760226: VLM element 3 (tagline): bbox [200, 900, 800, 940] → [200, 900, 800, 940], color → [0.15, 0.12, 0.08, 1.0]
+2026-03-29 22:57:36.760264: VLM analysis: done in 47.7s
+2026-03-29 22:57:36.760401: Typography: start
+2026-03-29 23:01:17.892340: Typography: done in 221.1s — fonts: [{'family': 'Fraunces', 'reason': "Selected as the primary display font. Fraunces is an expressive, soft, variable-weight serif that perfectly matches the 'Elegant high-contrast serif with sweeping curves' requirement. Its terminal flourishes and organic character align seamlessly with the 'botanical vines' and 'Art Nouveau' style, providing the dramatic impact needed for the headline while maintaining the vintage print aesthetic.", 'weight': 'bold', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Fraunces', 'reason': "Using the same family (Fraunces) as the headline ensures visual harmony and continuity, adhering to the constraint of using only two font families. For the subheading, the weight is reduced to 'light' to create a clear hierarchy without introducing a new typeface. This maintains the 'sweeping curves' and 'terminal flourishes' described in the font style tags, ensuring the subhead feels like a natural extension of the headline rather than a disjointed element.", 'weight': 'light', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Noto Sans', 'reason': "Selected as the body font to fulfill the requirement for a 'delicate thin sans-serif with rounded terminals'. Noto Sans is chosen for its high legibility against the complex organic background, ensuring the text remains readable. While the prompt asks for 'rounded terminals', Noto Sans provides a clean, neutral, and highly readable geometric sans that contrasts effectively with the decorative serif headline, preventing visual clutter in the body copy while maintaining the overall Art Nouveau mood through its gentle, non-aggressive nature.", 'weight': 'light', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}, {'family': 'Fraunces', 'reason': "The tagline uses the primary display font (Fraunces) again to maintain the cohesive 'Elegant high-contrast serif' aesthetic defined in the constraints. Given the 'curved_up' layout and the 'whiplash curves' of the poster, Fraunces's variable nature allows it to flow naturally with the curve. Using the same family as the headline and subhead ensures the tagline feels integrated into the botanical motif structure, acting as a final flourish that matches the 'terminal flourishes' requirement.", 'weight': 'medium', 'style': 'normal', 'stretch': 'normal', 'variant': 'normal'}]
+2026-03-29 23:01:17.892519: Rendering: start
+2026-03-29 23:01:17.892927: Render element 0 (headline): 'MELT THE CLOCK, CATCH THE SKY' | font=Fraunces weight=bold | color=#261e14 | layout=arc | bbox=[150,120,930,280] (842x172px) | ~font_size=138px (ratio=0.8)
+2026-03-29 23:01:17.919383: Render element 1 (subheading): 'A phantom performance in the electric dr…' | font=Fraunces weight=light | color=#261e14 | layout=straight | bbox=[180,350,900,450] (777x108px) | ~font_size=86px (ratio=0.8)
+2026-03-29 23:01:17.944323: Render element 2 (body): 'When reality dissolves, the show begins.…' | font=Noto Sans weight=light | color=#eae0bf | layout=straight | bbox=[100,550,980,850] (950x324px) | ~font_size=86px (ratio=0.8)
+2026-03-29 23:01:17.956897: Render element 3 (tagline): 'Enter the void before it arrives.' | font=Fraunces weight=medium | color=#261e14 | layout=curved_up | bbox=[200,900,800,940] (648x43px) | ~font_size=34px (ratio=0.8)
+2026-03-29 23:01:18.019480: Render: saved PNG → rendered/rendered_b8b5c97e-9f52-4701-9ba7-31c7858d3565_base.png
+2026-03-29 23:01:18.019530: Rendering: done in 0.1s
+2026-03-29 23:01:18.360325: Done in 513.0s

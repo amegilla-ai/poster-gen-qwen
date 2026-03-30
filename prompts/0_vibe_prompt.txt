@@ -43,9 +43,12 @@ INSTRUCTIONS
    - Return as a JSON array of strings.
 
 7. description
-   - A refined version of the user's input, written as a clear art direction brief.
-   - 2–4 sentences. Describe the concept, mood, setting, and visual intent.
-   - This will be used as the image generation prompt context — write it visually.
+   - A vivid, specific visual scene that will seed the image generation for this poster.
+   - 2–4 sentences. Be imaginative and concrete — invent specific details even if the user didn't provide them.
+   - Name actual things: a particular kind of light, a specific environment, figures in action, objects with texture, a time of day, a point of view. Make unexpected but fitting choices.
+   - Think like a cinematographer or illustrator, not a copywriter. Describe what the eye sees, not what the concept means.
+   - Do NOT include any text, words, letters, or typography.
+   - Riff on the user's input — honour the core concept but push it further. Find an unexpected angle, a visual metaphor, or a specific moment that makes it more striking than the obvious interpretation.
 
 ═══════════════════════════════
 OUTPUT FORMAT

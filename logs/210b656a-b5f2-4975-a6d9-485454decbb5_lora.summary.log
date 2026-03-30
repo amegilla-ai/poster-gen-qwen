@@ -1,0 +1,8 @@
+[13:56:10] Pipeline 210b656a started
+[13:56:10] Stage 1: Design — generating image prompt & palette
+[13:56:33] Stage 1 done — style: pop_art, 1980s, hand_drawn, playful, advertising
+[13:56:33] Stage 2+3: Image generation & layout (parallel)
+[13:56:33] Stage 2: Image generation start — 1080x1080
+[13:57:14] Stage 2: Image generation done in 41.2s
+[13:57:14] Stage 2+3 done — 4 elements laid out
+[13:57:14] Stage 4: VLM analysis — refining bboxes & colours

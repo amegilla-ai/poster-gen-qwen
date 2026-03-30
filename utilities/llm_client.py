@@ -1,31 +1,29 @@
-"""LLM Client for vLLM with LoRA routing via model field"""
+"""LLM Client — backend-agnostic, delegates payload construction to the active backend."""
 import requests
 import base64
 import json
 import logging
 from io import BytesIO
 from PIL import Image
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 
 
 class LLMClient:
-    """Client for a single vLLM server with LoRA adapter routing.
-    
-    All calls go to the same endpoint. The `model` param in the payload
-    selects which LoRA adapter (or base model) handles the request.
+    """Client for an OpenAI-compatible LLM server.
+
+    Payload construction is delegated to the active LLMBackend so that
+    backend-specific fields (vLLM's chat_template_kwargs, extra_body, etc.)
+    are kept out of this class.
     Uses a persistent Session for connection pooling across all calls.
     """
 
-    def __init__(self, endpoint: str = None, enable_cache: bool = None):
-        from utilities.config import VLLM_ENDPOINT, ENABLE_CACHE
-        self.endpoint = (endpoint or VLLM_ENDPOINT).rstrip("/")
-        self.enable_cache = ENABLE_CACHE if enable_cache is None else enable_cache
-        self._cache = None
-        if self.enable_cache:
-            from utilities.cache import get_cache
-            self._cache = get_cache()
+    def __init__(self, endpoint: str = None):
+        from utilities.config import LLM_ENDPOINT
+        from utilities.backends import get_backend
+        self.backend = get_backend()
+        self.endpoint = (endpoint or LLM_ENDPOINT).rstrip("/")
         # Persistent session — reuses TCP connections across all calls
         self._session = requests.Session()
 
@@ -36,43 +34,29 @@ class LLMClient:
                  temperature: float = 0.7, top_p: float = 0.8, top_k: int = 20,
                  max_tokens: int = 4096, presence_penalty: float = 0.0,
                  repetition_penalty: float = 1.0, **kwargs) -> str:
-        """Generate text via vLLM OpenAI-compatible API."""
-        from utilities.config import VLLM_BASE_MODEL, LLM_REQUEST_TIMEOUT
-        model = model or VLLM_BASE_MODEL
+        """Generate text via OpenAI-compatible chat completions API."""
+        from utilities.config import LLM_BASE_MODEL, LLM_REQUEST_TIMEOUT
+        model = model or LLM_BASE_MODEL
 
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
-        # Cache lookup
-        if self._cache:
-            cache_key = f"{model}:{prompt}:{system_prompt or ''}"
-            cached = self._cache.get_llm_response(cache_key, model)
-            if cached:
-                logger.info(f"Cache hit for {model}")
-                return cached
+        payload = self.backend.build_payload(
+            model=model, messages=messages,
+            temperature=temperature, top_p=top_p, top_k=top_k,
+            max_tokens=max_tokens, presence_penalty=presence_penalty,
+            repetition_penalty=repetition_penalty,
+        )
 
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "top_p": top_p,
-            "max_tokens": max_tokens,
-            "presence_penalty": presence_penalty,
-            "repetition_penalty": repetition_penalty,
-            "extra_body": {"top_k": top_k},
-        }
-
+        logger.debug(f"LLM request: model={model} lora={payload.get('lora')} endpoint={self._url()}")
         resp = self._session.post(self._url(), json=payload, timeout=LLM_REQUEST_TIMEOUT)
         if resp.status_code != 200:
             raise Exception(f"LLM request failed: {resp.status_code} - {resp.text}")
 
         result = resp.json()
         content = result["choices"][0]["message"]["content"]
-
-        if self._cache:
-            self._cache.set_llm_response(f"{model}:{prompt}:{system_prompt or ''}", content, model)
 
         if "usage" in result:
             u = result["usage"]
@@ -85,11 +69,11 @@ class LLMClient:
                             max_tokens: int = None, **kwargs) -> str:
         """Generate with image input (Qwen3.5 native vision)."""
         from utilities.config import (
-            VLLM_BASE_MODEL, VLM_TEMPERATURE, VLM_TOP_P, VLM_TOP_K,
+            LLM_BASE_MODEL, VLM_TEMPERATURE, VLM_TOP_P, VLM_TOP_K,
             VLM_MAX_TOKENS, VLM_REQUEST_TIMEOUT,
             MULTIMODAL_MAX_IMAGE_SIZE, MULTIMODAL_IMAGE_QUALITY,
         )
-        model = model or VLLM_BASE_MODEL
+        model = model or LLM_BASE_MODEL
         temperature = temperature if temperature is not None else VLM_TEMPERATURE
         max_tokens = max_tokens or VLM_MAX_TOKENS
 
@@ -114,14 +98,11 @@ class LLMClient:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": content})
 
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "top_p": VLM_TOP_P,
-            "max_tokens": max_tokens,
-            "extra_body": {"top_k": VLM_TOP_K},
-        }
+        payload = self.backend.build_vision_payload(
+            model=model, messages=messages,
+            temperature=temperature, top_p=VLM_TOP_P, top_k=VLM_TOP_K,
+            max_tokens=max_tokens,
+        )
 
         resp = self._session.post(self._url(), json=payload, timeout=VLM_REQUEST_TIMEOUT)
         if resp.status_code != 200:

@@ -1,7 +1,7 @@
 """Post-render refinement pipeline — render → VLM critique → adjust → re-render"""
 import json
 from generation.pipeline import Pipeline
-from utilities.config import VLLM_BASE_MODEL
+from utilities.config import LLM_BASE_MODEL
 from utilities.logging import log
 
 
@@ -84,7 +84,7 @@ class PipelinePostRender(Pipeline):
             "palette": layout_data.get("palette") or self.poster_input.get("palette", {}),
         }
         user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2)
-        response = self.client.generate_with_image(user_message, rendered_poster, model=VLLM_BASE_MODEL)
+        response = self.client.generate_with_image(user_message, rendered_poster, model=LLM_BASE_MODEL)
         return self.client.parse_json_response(response)
 
     def _merge_postrender(self, base, updates):
