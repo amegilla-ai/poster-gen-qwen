@@ -6,3 +6,5 @@
 [13:57:14] Stage 2: Image generation done in 41.2s
 [13:57:14] Stage 2+3 done — 4 elements laid out
 [13:57:14] Stage 4: VLM analysis — refining bboxes & colours
+[13:57:41] Stage 4 done
+[13:57:41] Stage 5: Typography — selecting fonts and effects

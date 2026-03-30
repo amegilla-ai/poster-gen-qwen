@@ -55,3 +55,8 @@ Pipeline 210b656a-b5f2-4975-a6d9-485454decbb5_lora started.
 2026-03-30 13:57:13.589181: Layout: done in 39.9s — 4 elements
 2026-03-30 13:57:14.826590: Image generation: done in 41.2s
 2026-03-30 13:57:14.827181: VLM analysis: start
+2026-03-30 13:57:41.043243: VLM element 0 (headline): bbox [50, 60, 950, 140] → [50, 60, 950, 140], color → [0.84, 0.72, 0.35, 1.0]
+2026-03-30 13:57:41.043296: VLM element 1 (subheading): bbox [50, 140, 950, 180] → [50, 140, 950, 180], color → [0.79, 0.75, 0.64, 1.0]
+2026-03-30 13:57:41.043325: VLM analysis: done in 26.2s
+2026-03-30 13:57:41.043381: Typography: start
+2026-03-30 13:57:41.043481: Typography: sending request — prompt ~10156 chars, max_tokens=2000
