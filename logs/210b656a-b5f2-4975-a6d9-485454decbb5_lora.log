@@ -60,3 +60,15 @@ Pipeline 210b656a-b5f2-4975-a6d9-485454decbb5_lora started.
 2026-03-30 13:57:41.043325: VLM analysis: done in 26.2s
 2026-03-30 13:57:41.043381: Typography: start
 2026-03-30 13:57:41.043481: Typography: sending request — prompt ~10156 chars, max_tokens=2000
+2026-03-30 13:58:15.888567: Typography: response received — 2848 chars in 34.8s
+2026-03-30 13:58:15.888705: Typography: parsed 4 elements
+2026-03-30 13:58:15.888761: Typography: done in 34.8s — fonts: ['Montserrat', 'Montserrat', 'Montserrat', 'Montserrat']
+2026-03-30 13:58:15.888849: Rendering: loading fonts
+2026-03-30 13:58:15.888881: Rendering: start
+2026-03-30 13:58:15.889124: Render element 0 (headline): 'CraftyAI Comes to London Summit1' | font=Montserrat weight=bold | color=#d6b759 | layout=straight | bbox=[50,60,950,140] (972x86px) | ~font_size=69px (ratio=0.8)
+2026-03-30 13:58:15.893247: Render element 1 (subheading): 'see our amazing generative AI drawing ro…' | font=Montserrat weight=regular | color=#c9bfa3 | layout=straight | bbox=[50,140,950,180] (972x43px) | ~font_size=34px (ratio=0.8)
+2026-03-30 13:58:15.896259: Render element 2 (body): 'Visit our stand and explain your startup…' | font=Montserrat weight=light | color=#f2f2f2 | layout=straight | bbox=[50,180,950,260] (972x86px) | ~font_size=23px (ratio=0.8)
+2026-03-30 13:58:15.901697: Render element 3 (tagline): 'Find us in the giant robot' | font=Montserrat weight=regular | color=#f2f2f2 | layout=straight | bbox=[50,260,950,300] (972x43px) | ~font_size=34px (ratio=0.8)
+2026-03-30 13:58:15.954685: Render: saved PNG → rendered/rendered_210b656a-b5f2-4975-a6d9-485454decbb5_lora.png
+2026-03-30 13:58:15.954742: Rendering: done in 0.1s
+2026-03-30 13:58:16.204900: Done in 125.6s

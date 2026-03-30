@@ -8,3 +8,5 @@
 [13:57:14] Stage 4: VLM analysis — refining bboxes & colours
 [13:57:41] Stage 4 done
 [13:57:41] Stage 5: Typography — selecting fonts and effects
+[13:58:15] Stage 6: Rendering & compositing
+[13:58:16] Done in 125.6s → /home/haidij/Projects/poster-gen-qwen/posters/210b656a-b5f2-4975-a6d9-485454decbb5_lora.png
