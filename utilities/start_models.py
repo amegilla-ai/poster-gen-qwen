@@ -17,18 +17,24 @@ def load_env():
     """
     if not ENV_PATH.exists():
         return
+    active = {}
+    commented = []
     for line in ENV_PATH.read_text().splitlines():
         line = line.strip()
         if not line:
             continue
         if line.startswith("#") and "=" in line:
-            key = line[1:].partition("=")[0].strip()
-            os.environ.pop(key, None)
+            commented.append(line[1:].partition("=")[0].strip())
             continue
         if line.startswith("#") or "=" not in line:
             continue
         key, _, val = line.partition("=")
-        os.environ[key.strip()] = val.strip()
+        active[key.strip()] = val.strip()
+    for key, val in active.items():
+        os.environ[key] = val
+    for key in commented:
+        if key not in active:
+            os.environ.pop(key, None)
 
 
 def save_env_vars(updates: dict):
@@ -71,12 +77,14 @@ def build_lora_modules_flag() -> str:
     load_env()
     lora_image_prompt_name = os.environ.get("LORA_IMAGE_PROMPT", "image-prompt")
     lora_layout_name = os.environ.get("LORA_LAYOUT", "layout")
+    image_prompt_enabled = os.environ.get("LORA_IMAGE_PROMPT_ENABLED", "true").lower() == "true"
+    layout_enabled = os.environ.get("LORA_LAYOUT_ENABLED", "true").lower() == "true"
     config = load_lora_config()
     mapping = [
-        (config["image_prompt"], lora_image_prompt_name),
-        (config["layout"],       lora_layout_name),
+        (config["image_prompt"], lora_image_prompt_name, image_prompt_enabled),
+        (config["layout"],       lora_layout_name,       layout_enabled),
     ]
-    parts = [f"{name}={path}" for path, name in mapping if path.strip()]
+    parts = [f"{name}={path}" for path, name, enabled in mapping if path.strip() and enabled]
     if not parts:
         return ""
     return "--lora-modules " + " ".join(parts)
@@ -144,8 +152,15 @@ def _build_llamacpp_lora_flags() -> str:
     lora field: [{"id": 0, "scale": 1.0}]. Order here must match LlamaCppBackend._build_lora_map().
     """
     load_env()
+    image_prompt_enabled = os.environ.get("LORA_IMAGE_PROMPT_ENABLED", "true").lower() == "true"
+    layout_enabled = os.environ.get("LORA_LAYOUT_ENABLED", "true").lower() == "true"
     config = load_lora_config()
-    paths = [p for p in [config["image_prompt"], config["layout"]] if p.strip()]
+    paths = [
+        p for p, enabled in [
+            (config["image_prompt"], image_prompt_enabled),
+            (config["layout"],       layout_enabled),
+        ] if p.strip() and enabled
+    ]
     if not paths:
         return ""
     return f"--lora {','.join(paths)}"
@@ -164,6 +179,8 @@ def _start_llamacpp_terminal():
     n_parallel = os.environ.get("LLAMACPP_N_PARALLEL", "4")
     flash_attn = os.environ.get("LLAMACPP_FLASH_ATTN", "true")
     no_mmap    = os.environ.get("LLAMACPP_NO_MMAP", "true")
+    k_quant   = os.environ.get("LLAMACPP_K_CACHE","q8_0")
+    v_quant   = os.environ.get("LLAMACPP_V_CACHE","q8_0")
     lora_flags = _build_llamacpp_lora_flags()
 
     if not model:
@@ -185,9 +202,57 @@ def _start_llamacpp_terminal():
         f"--parallel {n_parallel} "
         f"{'--flash-attn on ' if flash_attn == 'true' else ''}"
         f"{'--no-mmap ' if no_mmap == 'true' else ''}"
+        f"--cache-type-k {k_quant} "
+        f"--cache-type-v {v_quant} "
         "--jinja "
         f"{'--lora-init-without-apply ' if lora_flags else ''}"
         f"{lora_flags}; "
+        "exec bash"
+    )
+    subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
+
+
+def _start_vlm_terminal():
+    """Start a separate llama-server instance for the VLM stage (vision model, no LoRAs)."""
+    load_env()
+    model      = os.environ.get("LLAMACPP_VLM_MODEL", os.environ.get("LLAMACPP_MODEL", ""))
+    mmproj     = os.environ.get("LLAMACPP_VLM_MMPROJ", os.environ.get("LLAMACPP_MMPROJ", "")).strip()
+    host       = os.environ.get("LLAMACPP_HOST", "0.0.0.0")
+    port       = "8005"
+    n_gpu      = os.environ.get("LLAMACPP_N_GPU_LAYERS", "999")
+    ctx        = os.environ.get("LLAMACPP_CTX_SIZE", "128000")
+    batch      = os.environ.get("LLAMACPP_BATCH_SIZE", "8096")
+    ub         = os.environ.get("LLAMACPP_UB_SIZE", "8096")
+    flash_attn = os.environ.get("LLAMACPP_FLASH_ATTN", "true")
+    no_mmap    = os.environ.get("LLAMACPP_NO_MMAP", "true")
+    k_quant    = os.environ.get("LLAMACPP_K_CACHE", "q8_0")
+    v_quant    = os.environ.get("LLAMACPP_V_CACHE", "q8_0")
+
+    if not model:
+        print("ERROR: LLAMACPP_VLM_MODEL (or LLAMACPP_MODEL) is not set.")
+        return
+    if not mmproj:
+        print("ERROR: LLAMACPP_VLM_MMPROJ (or LLAMACPP_MMPROJ) is not set.")
+        return
+
+    print(f"Starting VLM llama-server ({model}) on port {port} in new terminal...")
+    cmd = (
+        f"LD_LIBRARY_PATH=/home/haidij/.unsloth/llama.cpp/build/bin "
+        f"/home/haidij/.unsloth/llama.cpp/build/bin/llama-server "
+        f"-m {model} "
+        f"--mmproj {mmproj} "
+        f"--host {host} "
+        f"--port {port} "
+        f"-ngl {n_gpu} "
+        f"-c {ctx} "
+        f"-b {batch} "
+        f"-ub {ub} "
+        f"--parallel 1 "
+        f"{'--flash-attn on ' if flash_attn == 'true' else ''}"
+        f"{'--no-mmap ' if no_mmap == 'true' else ''}"
+        f"--cache-type-k {k_quant} "
+        f"--cache-type-v {v_quant} "
+        "--jinja; "
         "exec bash"
     )
     subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
@@ -227,6 +292,7 @@ def start_diffusers_warmup():
 START_FNS = {
     "vllm": _start_vllm_terminal,
     "llamacpp": _start_llamacpp_terminal,
+    "vlm-server": _start_vlm_terminal,
     "comfy-ui": start_comfyui_terminal,
     "diffusers": start_diffusers_warmup,
 }

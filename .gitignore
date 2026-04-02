@@ -2,9 +2,14 @@
 /__pycache__
 /rendered
 *__pycache__*
+/posters/archive
+/logs/archive
 /posters-completed
 /poster-images
 /archive
 *.json
 /backups
-/logs
+logs
+tests
+ui/unsloth*
+ui/rendered

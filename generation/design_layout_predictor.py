@@ -12,9 +12,10 @@ class DesignPredictor:
     def predict_design(self, poster_input, temperature=0.8, **kwargs):
         from utilities.config import DESIGN_TOP_P, DESIGN_TOP_K, DESIGN_MAX_TOKENS, DESIGN_PRESENCE_PENALTY
         prompt = (self.prompts_dir / "1_design_prompt.txt").read_text(encoding="utf-8")
-        user_message = prompt + "\n\nINPUT:\n" + json.dumps(poster_input, indent=2)
+        user_message = prompt + "\n\nINPUT:\n" + json.dumps(poster_input, indent=2) + " /no_think"
         response = self.client.generate(
             prompt=user_message, model=self.model,
+            system_prompt="You are a poster design engine. Respond in English only. Output ONLY valid JSON.",
             temperature=temperature, top_p=DESIGN_TOP_P, top_k=DESIGN_TOP_K,
             max_tokens=DESIGN_MAX_TOKENS, presence_penalty=DESIGN_PRESENCE_PENALTY,
             **kwargs,
@@ -77,7 +78,7 @@ class LayoutPredictor:
         }
 
         prompt = (self.prompts_dir / "2_layout_prompt.txt").read_text(encoding="utf-8")
-        user_message = prompt + "\n\nINPUT:\n" + json.dumps(combined, indent=2)
+        user_message = prompt + "\n\nINPUT:\n" + json.dumps(combined, indent=2) + " /no_think"
         response = self.client.generate(
             prompt=user_message, model=self.model,
             temperature=LAYOUT_TEMPERATURE, top_p=LAYOUT_TOP_P, top_k=LAYOUT_TOP_K,
@@ -97,12 +98,19 @@ class LayoutPredictor:
 
 def parse_response(response):
     """Parse full model response, return (elements, image_prompt, style_tags, palette)."""
+    # Strip thinking blocks (<think>...</think>) from models that emit them
+    response = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL).strip()
     if "```json" in response:
         content = response.split("```json")[1].split("```")[0].strip()
     elif "```" in response:
         content = response.split("```")[1].split("```")[0].strip()
     else:
         content = response.strip()
+
+    # Strip any trailing content after the last closing brace
+    last_brace = content.rfind("}")
+    if last_brace != -1:
+        content = content[:last_brace + 1]
 
     try:
         parsed = json.loads(content)

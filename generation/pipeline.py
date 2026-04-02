@@ -148,8 +148,9 @@ class Pipeline:
         final = self.composer.compose(bg, text_layer)
         path = self._save_poster(final, output_path)
         elapsed = time.time() - t0
-        log(self.id, f"Done in {elapsed:.1f}s")
-        summary_log(self.id, f"Done in {elapsed:.1f}s → {path}")
+        total_tokens = self.client.prompt_tokens + self.client.completion_tokens
+        log(self.id, f"Done in {elapsed:.1f}s | tokens: {self.client.prompt_tokens} prompt + {self.client.completion_tokens} completion = {total_tokens} total")
+        summary_log(self.id, f"Done in {elapsed:.1f}s | {total_tokens} tokens → {path}")
         return path
 
     # ── Multi-variant batch ──
@@ -214,12 +215,18 @@ class Pipeline:
                         logger.error(f"Variant {idx} failed: {e}")
                         summary_log(self.id, f"Variant {idx} failed: {e}")
                         results[idx] = None
+            total_tokens = self.client.prompt_tokens + self.client.completion_tokens
+            log(self.id, f"Batch done | tokens: {self.client.prompt_tokens} prompt + {self.client.completion_tokens} completion = {total_tokens} total")
+            summary_log(self.id, f"Batch done | {total_tokens} tokens total")
             return results
 
-        # ComfyUI: each variant runs its own full pipeline in parallel
+        # ComfyUI: each variant runs its own full pipeline in parallel,
+        # but image generation is serialised via semaphore (ComfyUI is single-job)
+        import threading
+        _comfyui_sem = threading.Semaphore(1)
         results = {}
         with ThreadPoolExecutor(max_workers=num_variants) as pool:
-            futures = {pool.submit(self._generate_single_variant, designs[i], i, output_path): i for i in range(num_variants)}
+            futures = {pool.submit(self._generate_single_variant, designs[i], i, output_path, _comfyui_sem): i for i in range(num_variants)}
             for f in as_completed(futures):
                 idx = futures[f]
                 try:
@@ -240,11 +247,16 @@ class Pipeline:
         predictor = DesignPredictor(self.client, self.prompts_dir, model=self.design_model)
         return predictor.predict_design(self._build_sanitized_design_input(), temperature=temperature)
 
-    def _generate_single_variant(self, design, variant_idx, output_path):
-        # Image gen (ComfyUI) ║ Layout (vLLM) in parallel — independent
+    def _generate_single_variant(self, design, variant_idx, output_path, comfyui_sem=None):
+        # Layout can run immediately; image gen waits for ComfyUI semaphore
         with ThreadPoolExecutor(max_workers=2) as pool:
-            img_f = pool.submit(self._stage_image_generation, {**self.poster_input, **design})
             layout_f = pool.submit(self._stage_layout, design)
+            def _image_gen():
+                if comfyui_sem:
+                    with comfyui_sem:
+                        return self._stage_image_generation({**self.poster_input, **design})
+                return self._stage_image_generation({**self.poster_input, **design})
+            img_f = pool.submit(_image_gen)
             bg = img_f.result()
             layout = layout_f.result()
         return self._finish_variant(design, layout, bg, variant_idx, output_path)
@@ -260,6 +272,7 @@ class Pipeline:
         if not design.get("final_image_prompt"):
             raise ValueError("Design stage failed: no final_image_prompt")
         log(self.id, f"Design: done in {time.time()-t0:.1f}s — style_tags: {design.get('style_tags')}")
+        log(self.id, f"Design output:\n{json.dumps(design, indent=2)}")
         return design
 
     def _stage_layout(self, design_data):
@@ -269,6 +282,7 @@ class Pipeline:
         predictor = LayoutPredictor(self.client, self.prompts_dir, model=self.layout_model)
         result = {"elements": predictor.predict_layout(self.poster_input, design_data)}
         log(self.id, f"Layout: done in {time.time()-t0:.1f}s — {len(result['elements'])} elements")
+        log(self.id, f"Layout output:\n{json.dumps(result, indent=2)}")
         return result
 
     def _build_image_prompt(self, poster_data: dict) -> str:
@@ -358,15 +372,15 @@ class Pipeline:
                 "font_on_dark": palette.get("font_on_dark", [0.95, 0.95, 0.95, 1.0]),
             },
         }
-        user_message = prompt + "\n\nCurrent layout:\n" + json.dumps(context, indent=2)
+        user_message = prompt + "\n\nCurrent layout:\n" + json.dumps(context, indent=2) + " /no_think"
 
         response = self.client.generate_with_image(
-            user_message, background_image, model=LORA_LAYOUT,
-            system_prompt="You are a layout analyst. Output ONLY valid JSON with elements containing order, bbox, and color fields. No other text."
+            user_message, background_image, model=LLM_BASE_MODEL,
+            system_prompt="You are a poster art director. Output ONLY valid JSON with elements containing order, bbox, color, and effects fields. No other fields. No other text."
         )
         vlm_output = self.client.parse_json_response(response)
 
-        # VLM outputs only order, bbox, color — merge back into full elements
+        # VLM outputs order, bbox, color, effects — merge back into full elements
         vlm_by_order = {ve.get("order"): ve for ve in vlm_output.get("elements", [])}
         result = dict(layout_data)
         result["elements"] = [dict(e) for e in layout_data["elements"]]
@@ -375,10 +389,21 @@ class Pipeline:
             ve = vlm_by_order.get(order)
             if ve:
                 old_bbox = elem.get("bbox")
+                old_color = elem.get("color")
+                old_effects = elem.get("effects")
                 elem["bbox"] = ve.get("bbox", elem["bbox"])
                 elem["color"] = ve.get("color", elem.get("color", [0.0, 0.0, 0.0, 1.0]))
-                log(self.id, f"VLM element {order} ({elem.get('role')}): bbox {old_bbox} → {elem['bbox']}, color → {elem['color']}")
+                new_effects = ve.get("effects")
+                if new_effects is not None:
+                    elem["effects"] = new_effects
+                log(self.id, (
+                    f"VLM element {order} ({elem.get('role')}): "
+                    f"bbox {old_bbox} → {elem['bbox']}, "
+                    f"color {old_color} → {elem['color']}, "
+                    f"effects {old_effects} → {elem.get('effects')}"
+                ))
         log(self.id, f"VLM analysis: done in {time.time()-t0:.1f}s")
+        log(self.id, f"VLM output:\n{json.dumps(result, indent=2)}")
         return result
 
     def _stage_typography(self, vlm_data):
@@ -410,15 +435,16 @@ class Pipeline:
         tmpl = self._load_prompt("3_fonts_prompt.txt")
         prompt = tmpl.replace("{poster_style}", poster_style)
         prompt = prompt.replace("{font_style_tags}", font_style_tags)
-        user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2)
+        user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2) + " /no_think"
 
         log(self.id, f"Typography: sending request — prompt ~{len(user_message)} chars, max_tokens={TYPOGRAPHY_MAX_TOKENS}")
         response = self.client.generate(
-            prompt=user_message, model=LORA_LAYOUT,
+            prompt=user_message, model=LLM_BASE_MODEL,
             system_prompt="You are a typography expert. Select fonts for the poster elements provided. Output ONLY valid JSON.",
             temperature=TYPOGRAPHY_TEMPERATURE, max_tokens=TYPOGRAPHY_MAX_TOKENS,
         )
         log(self.id, f"Typography: response received — {len(response)} chars in {time.time()-t0:.1f}s")
+        log(self.id, f"Typography: raw response:\n{response}")
         parsed = parse_elements_response(response)
         log(self.id, f"Typography: parsed {len(parsed)} elements")
         typo_by_order = {p.get("order", i): p for i, p in enumerate(parsed)}
@@ -433,6 +459,7 @@ class Pipeline:
                     elem["effects"] = t["effects"]
         fonts_assigned = [e.get("font", {}).get("family") for e in result["elements"]]
         log(self.id, f"Typography: done in {time.time()-t0:.1f}s — fonts: {fonts_assigned}")
+        log(self.id, f"Typography output:\n{json.dumps(result, indent=2)}")
         return result
 
     def _stage_rendering(self, typography_data):

@@ -15,6 +15,8 @@ LLM_ENDPOINT = os.getenv(
     "LLM_ENDPOINT",
     LLAMACPP_ENDPOINT if LLM_BACKEND == "llamacpp" else VLLM_ENDPOINT,
 )
+# VLM endpoint — defaults to LLM_ENDPOINT if not set (single-server mode)
+VLM_ENDPOINT = os.getenv("VLM_ENDPOINT", LLM_ENDPOINT)
 
 # ── vLLM server launch params ──
 VLLM_GPU_MEMORY_UTILIZATION = os.getenv("VLLM_GPU_MEMORY_UTILIZATION", "0.5")
@@ -52,6 +54,10 @@ LORA_VLM = os.getenv("LORA_VLM", "vlm")
 # LoRA checkpoint paths (set via admin UI, persisted to .env)
 LORA_IMAGE_PROMPT_PATH = os.getenv("LORA_IMAGE_PROMPT_PATH", "")
 LORA_LAYOUT_PATH = os.getenv("LORA_LAYOUT_PATH", "")
+
+# LoRA enabled flags (toggled via admin UI, persisted to .env)
+LORA_IMAGE_PROMPT_ENABLED = os.getenv("LORA_IMAGE_PROMPT_ENABLED", "true").lower() == "true"
+LORA_LAYOUT_ENABLED = os.getenv("LORA_LAYOUT_ENABLED", "true").lower() == "true"
 
 # ── Image generation ──
 IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")  # "comfyui" | "diffusers"

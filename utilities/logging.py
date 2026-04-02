@@ -8,7 +8,7 @@ def start_log(id: str):
     LOG_DIR.mkdir(exist_ok=True)
     log_file = LOG_DIR / f"{id}.log"
     if not log_file.exists():
-        log_file.write_text(f'Pipeline {id} started.\n{datetime.now()}\n')
+        log_file.write_text(f'{datetime.now().strftime("%Y-%m-%d %H:%M:%S")} Pipeline {id} started.\n')
     summary_file = LOG_DIR / f"{id}.summary.log"
     summary_file.write_text(f'[{datetime.now().strftime("%H:%M:%S")}] Pipeline {id[:8]} started\n')
 

@@ -6,6 +6,7 @@ import json
 import subprocess
 import socket
 import asyncio
+from datetime import datetime
 from pathlib import Path
 
 root_path = Path(__file__).resolve().parents[1]
@@ -189,7 +190,7 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
     poster_json = build_poster_json(data)
     poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type}
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
     background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
     add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type})")
 
@@ -204,7 +205,7 @@ async def regenerate(request: Request, background_tasks: BackgroundTasks,
     poster_json["poster_id"] = str(uuid.uuid4())
     poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type}
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
     background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
     add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type})")
 
@@ -232,14 +233,14 @@ async def job_status(request: Request, poster_id: str):
 
 @app.get("/download/{poster_id}")
 async def download_poster(poster_id: str):
-    path = Path(f"posters/{poster_id}.png")
+    path = root_path / "posters" / f"{poster_id}.png"
     if path.exists():
         return FileResponse(path=path, filename=f"poster_{poster_id}.png", media_type="image/png")
     return {"error": "Poster not found"}
 
 @app.get("/download/{poster_id}/{variant}")
 async def download_variant(poster_id: str, variant: int):
-    path = Path(f"posters/{poster_id}_v{variant}.png")
+    path = root_path / "posters" / f"{poster_id}_v{variant}.png"
     if path.exists():
         return FileResponse(path=path, filename=f"poster_{poster_id}_v{variant}.png", media_type="image/png")
     return {"error": "Variant not found"}
@@ -312,14 +313,16 @@ SETTINGS_KEYS = [
     "VLLM_ENDPOINT", "VLLM_BASE_MODEL",
     "VLLM_GPU_MEMORY_UTILIZATION", "VLLM_MAX_MODEL_LEN", "VLLM_MAX_NUM_SEQS", "VLLM_MAX_NUM_BATCHED_TOKENS", "VLLM_QUANTIZATION", "VLLM_DTYPE", "VLLM_ATTENTION_BACKEND",
     "LLAMACPP_ENDPOINT", "LLAMACPP_MODEL", "LLAMACPP_MMPROJ", "LLAMACPP_HOST", "LLAMACPP_PORT",
+    "LLAMACPP_VLM_MODEL", "LLAMACPP_VLM_MMPROJ",
     "LLAMACPP_N_GPU_LAYERS", "LLAMACPP_CTX_SIZE", "LLAMACPP_BATCH_SIZE", "LLAMACPP_UB_SIZE",
     "LLAMACPP_N_PARALLEL", "LLAMACPP_FLASH_ATTN", "LLAMACPP_NO_MMAP",
     "LORA_IMAGE_PROMPT", "LORA_LAYOUT",
+    "LORA_IMAGE_PROMPT_ENABLED", "LORA_LAYOUT_ENABLED",
     "IMAGE_BACKEND", "COMFYUI_URL", "DIFFUSERS_MODEL_ID", "DIFFUSERS_NUM_STEPS", "PARALLEL_IMAGE_LAYOUT",
     "DESIGN_TEMPERATURE", "DESIGN_TOP_P", "DESIGN_TOP_K", "DESIGN_MAX_TOKENS", "DESIGN_PRESENCE_PENALTY",
     "LAYOUT_TEMPERATURE", "LAYOUT_TOP_P", "LAYOUT_TOP_K", "LAYOUT_MAX_TOKENS",
     "TYPOGRAPHY_TEMPERATURE", "TYPOGRAPHY_MAX_TOKENS", "LLM_BASE_MODEL",
-    "VLM_TEMPERATURE", "VLM_TOP_P", "VLM_TOP_K", "VLM_MAX_TOKENS",
+    "VLM_ENDPOINT", "VLM_TEMPERATURE", "VLM_TOP_P", "VLM_TOP_K", "VLM_MAX_TOKENS",
     "ENABLE_CACHE", "ENABLE_VLM", "LLM_REQUEST_TIMEOUT", "COMFYUI_REQUEST_TIMEOUT",
     "VLM_REQUEST_TIMEOUT", "MULTIMODAL_MAX_IMAGE_SIZE", "MULTIMODAL_IMAGE_QUALITY",
 ]
@@ -336,10 +339,13 @@ async def admin(request: Request):
             m["status"] = "running" if _diffusers_loaded() else "stopped"
         else:
             m["status"] = "running" if _check_alive(m["port"]) else "stopped"
+    import utilities.config as cfg
     return templates.TemplateResponse("admin.html", {
         "request": request, "models": MODELS, "log": ADMIN_LOG,
         "stage_options": list(MODELS.keys()), "lora": load_lora_config(),
-        "settings": _current_settings(), "jobs": JOBS,
+        "lora_image_prompt_enabled": cfg.LORA_IMAGE_PROMPT_ENABLED,
+        "lora_layout_enabled": cfg.LORA_LAYOUT_ENABLED,
+        "settings": _current_settings(), "jobs": dict(sorted(JOBS.items(), key=lambda x: x[1].get("started_at", ""), reverse=True)),
     })
 
 @app.get("/admin/model/status", response_class=HTMLResponse)
@@ -427,8 +433,29 @@ async def lora_save(request: Request,
     }
     save_lora_config(config)
     add_log("LoRA config saved")
+    import utilities.config as cfg
     return templates.TemplateResponse("lora_config_fragment.html", {
         "request": request, "lora": config, "saved": True,
+        "lora_image_prompt_enabled": cfg.LORA_IMAGE_PROMPT_ENABLED,
+        "lora_layout_enabled": cfg.LORA_LAYOUT_ENABLED,
+    })
+
+@app.post("/admin/lora/toggle/{adapter}", response_class=HTMLResponse)
+async def lora_toggle(request: Request, adapter: str):
+    from utilities.start_models import save_env_vars, load_lora_config
+    import importlib, utilities.config as cfg
+    key_map = {"image_prompt": "LORA_IMAGE_PROMPT_ENABLED", "layout": "LORA_LAYOUT_ENABLED"}
+    env_key = key_map.get(adapter)
+    if env_key:
+        current = getattr(cfg, env_key, True)
+        save_env_vars({env_key: "false" if current else "true"})
+        importlib.reload(cfg)
+        add_log(f"LoRA {adapter} {'disabled' if current else 'enabled'}")
+    import utilities.config as cfg2
+    return templates.TemplateResponse("lora_config_fragment.html", {
+        "request": request, "lora": load_lora_config(), "saved": False,
+        "lora_image_prompt_enabled": cfg2.LORA_IMAGE_PROMPT_ENABLED,
+        "lora_layout_enabled": cfg2.LORA_LAYOUT_ENABLED,
     })
 
 @app.get("/admin/browse", response_class=HTMLResponse)

@@ -10,6 +10,7 @@ _backend = get_backend()
 
 MODELS = {
     _backend.model_id: _backend.ui_model_entry(),
+    "vlm-server": {"name": "VLM Server (vision)", "port": 8005, "status": "stopped", "uptime": "—", "version": "llama.cpp"},
     "comfy-ui": {"name": "ComfyUI", "port": 8188, "status": "stopped", "uptime": "—", "version": "ComfyUI"},
     "diffusers": {"name": "Diffusers (image gen)", "port": None, "status": "stopped", "uptime": "—", "version": "FLUX"},
 }

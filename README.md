@@ -13,11 +13,11 @@ User input
     ↓
 1. Design (LoRA 1)           — image prompt, palette, style tags
     ↓
-2. Image gen ║ Layout        — FLUX.2 Klein (diffusers) in parallel with LoRA 2
+2. Image gen ║ Layout        — FLUX.2 Klein (ComfyUI/diffusers) in parallel with LoRA 2
     ↓
-3. VLM analysis (base model) — reviews actual background image, adjusts colors + bbox
+3. VLM analysis              — reviews actual background image; adjusts color, bbox, and effects per element
     ↓
-4. Typography (base model)   — font selection from library
+4. Typography (LoRA 3)       — font family, weight, style selection from library
     ↓
 5. Render (Cairo/Pango)      — composites text layer onto background
     ↓
@@ -30,11 +30,12 @@ Optional **post-render pipeline** adds a second VLM review loop after the initia
 
 | Role | Model | Notes |
 |---|---|---|
-| Base LLM | `QuantTrio/Qwen3.5-9B-AWQ` | Served via vLLM with `awq` quantization + `float16` |
+| Base LLM | `Qwen2.5-14B-Instruct` GGUF | Served via llama-server; strong instruction following for JSON stages |
 | LoRA 1 — Design | `image-prompt` adapter | Image prompt + palette generation |
-| LoRA 2 — Layout | `layout` adapter | Bbox, hierarchy, layout, alignment, rotation |
-| VLM analysis | base model (vision) | Color selection + bbox nudge from background image |
-| Image gen | FLUX.2 Klein 9B | `black-forest-labs/FLUX.2-klein-9B` via diffusers |
+| LoRA 2 — Layout | `layout` adapter | Bbox, layout, alignment, rotation |
+| LoRA 3 — Typography | `typography` adapter | Font family + weight/style selection from library; planned |
+| VLM | `Qwen3.5-9B` or `Qwen3-VL` | Color, bbox, and effects decisions from background image; served separately |
+| Image gen | FLUX.2 Klein 9B | `black-forest-labs/FLUX.2-klein-9B` via ComfyUI or diffusers |
 
 ### Multi-variant batch
 
@@ -50,10 +51,10 @@ Sequential image gen was chosen over batched forward pass to avoid OOM on 128GB 
 ### Requirements
 
 - Python 3.12+
-- vLLM serving `QuantTrio/Qwen3.5-9B-AWQ` with LoRA adapters — see **Starting services** below
-- FLUX.2 Klein 9B downloaded: `huggingface-cli download black-forest-labs/FLUX.2-klein-9B`
+- llama-server (`llama.cpp`) serving `Qwen3.5-9B` GGUF with LoRA adapters — see **Starting services** below
+- FLUX.2 Klein 9B via ComfyUI or: `huggingface-cli download black-forest-labs/FLUX.2-klein-9B`
 - Cairo + Pango for rendering
-- `eugr/spark-vllm-docker` built from vLLM main (not release wheels) — required for LoRA + AWQ + MoE support
+- `fonts/fonts.conf` must exist (points fontconfig at `fonts/font_dir`)
 
 ### Starting services
 
@@ -78,33 +79,36 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 All config is persisted to `.env` at the project root and editable via the admin UI (`/admin`).
 
 ```bash
-# vLLM endpoint
-VLLM_ENDPOINT=http://127.0.0.1:8051/v1
-VLLM_BASE_MODEL=QuantTrio/Qwen3.5-9B-AWQ
+# LLM backend
+LLM_BACKEND=llamacpp
+LLM_BASE_MODEL=Qwen3.5-9B
 
-# LoRA adapter names (sent in model field to vLLM)
+# llama-server endpoint + launch params
+LLAMACPP_ENDPOINT=http://127.0.0.1:8052/v1
+LLAMACPP_MODEL=/path/to/Qwen3.5-9B-UD-Q4_K_XL.gguf
+LLAMACPP_MMPROJ=/path/to/mmproj-F32.gguf   # required for VLM vision calls
+LLAMACPP_PORT=8052
+LLAMACPP_N_GPU_LAYERS=999
+LLAMACPP_CTX_SIZE=128000
+
+# LoRA adapter names
 LORA_IMAGE_PROMPT=image-prompt
 LORA_LAYOUT=layout
 
 # LoRA checkpoint paths (set via admin UI)
-LORA_IMAGE_PROMPT_PATH=/path/to/design/checkpoint
-LORA_LAYOUT_PATH=/path/to/layout/checkpoint
-
-# vLLM server launch params
-VLLM_QUANTIZATION=awq                    # awq (LoRA compatible) or awq_marlin (faster, no LoRA)
-VLLM_DTYPE=float16                       # float16 for awq, bfloat16 for awq_marlin
-VLLM_ATTENTION_BACKEND=flashinfer
-VLLM_GPU_MEMORY_UTILIZATION=0.5
-VLLM_MAX_MODEL_LEN=16384
-VLLM_MAX_NUM_SEQS=40
-VLLM_MAX_NUM_BATCHED_TOKENS=65536
+LORA_IMAGE_PROMPT_PATH=/path/to/image-prompt-lora.gguf
+LORA_LAYOUT_PATH=/path/to/layout-lora.gguf
 
 # Image backend
-IMAGE_BACKEND=diffusers
-DIFFUSERS_MODEL_ID=black-forest-labs/FLUX.2-klein-9B
+IMAGE_BACKEND=comfyui
+COMFYUI_URL=http://127.0.0.1:8188
 
 # Pipeline feature flags
 ENABLE_VLM=true                          # set false to skip VLM analysis stage (faster, no color/bbox correction)
+
+# Token limits
+TYPOGRAPHY_MAX_TOKENS=2000
+VLM_MAX_TOKENS=4096
 ```
 
 ## User flow
@@ -166,12 +170,11 @@ utilities/
 ```
 
 ## Notes
-
-- Qwen3.5-9B is **not** MoE (dense model) — LoRA + AWQ requires vLLM built from main (`eugr/spark-vllm-docker`)
-- **`awq_marlin` is faster than `awq` but incompatible with LoRA** — use `awq` when serving LoRA adapters
-- Thinking mode: the LoRA chat template re-enables thinking by default — all LLM requests include `chat_template_kwargs: {"enable_thinking": false}`
-- Diffusers uses `DiffusionPipeline` (not `Flux2KleinPipeline` — not available in diffusers ≤0.31); `torch_dtype=bfloat16`
+- **Thinking mode**: the LoRA chat template re-enables thinking by default — all LLM requests include `chat_template_kwargs: {"enable_thinking": false}`
+- **llama.cpp LoRA routing**: LoRAs are loaded at launch with `--lora-init-without-apply`; index 0=image-prompt, 1=layout. Every request explicitly sets all adapters — active one at `scale: 1.0`, all others at `scale: 0.0`. This prevents adapter bleed-through across requests. Base model calls also send all adapters at `0.0`. Implemented in `LlamaCppBackend._lora_field()` (`utilities/backends.py`).
+- **VLM requires `--mmproj`** at llama-server launch — set `LLAMACPP_MMPROJ` in `.env`
 - FLUX output dimensions are rounded to multiples of 8/16 — a 1080x1080 canvas produces a 1072x1072 image; the compositor resizes the text layer to match
-- **Font config**: `fonts.conf` is generated at runtime from the resolved `font_dir` path — no hardcoded paths. `FONTCONFIG_FILE` env var must be set before Pango is imported, which `render_cairopango.py` handles at module load time
-- Layout LoRA: checkpoint-390 preferred over final checkpoint (lower loss, avoids overfitting)
+- **Font config**: static `fonts/fonts.conf` points fontconfig at `fonts/font_dir`. `FONTCONFIG_FILE` env var is set before Pango imports. Font library built once per process via `fc-list`, cached in memory and in `fonts/font_info_cache.txt`
 - **Logging**: each job writes a `.log` (verbose, all decisions) and a `.summary.log` (stage timings, visible in admin UI) to `logs/`
+LoRA qwen_qwen2.5-14b-instruct_1774941996 is layout
+LoRA qwen_qwen2.5-14b-instruct_1774891391 is design

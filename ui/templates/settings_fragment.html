@@ -7,7 +7,7 @@
   {% macro field(label, name, value, type="text", hint="") %}
   <div style="margin-bottom:0.6rem;">
     <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">{{ label }}</div>
-    <input type="{{ type }}" name="{{ name }}" value="{{ value }}" style="margin-bottom:0;">
+    <input type="{{ type }}" name="{{ name }}" value="{{ value }}" {% if type == "number" %}step="any"{% endif %} style="margin-bottom:0;">
     {% if hint %}<div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">{{ hint }}</div>{% endif %}
   </div>
   {% endmacro %}

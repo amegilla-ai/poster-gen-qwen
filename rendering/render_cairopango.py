@@ -295,29 +295,45 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
     alignment = params.get("alignment", "center")
     global_rotation = params.get("rotation", 0)
     requested_style = params.get("style")
+    intended_lines = params.get("intended_lines", max(len(text.split('\n')), 1))
+    role = params.get("role", "")
+    # Allow wrapping for tagline/body even if lines=1 to prevent extreme scale-down
+    allow_wrap = intended_lines > 1 or role in ("tagline", "body", "subheading")
 
-    num_lines = len(text.split('\n'))
-    font_size = max(1, int((h / max(num_lines, 1)) * font_size_ratio))
+    font_size = max(1, int((h / intended_lines) * font_size_ratio))
     layout = _make_pango_layout(cr, font_entry, font_size, requested_style)
 
-    # Measure unwrapped first to get true single-line width for scaling
-    layout.set_width(-1)
-    layout.set_text(text, -1)
-    tw, th = layout.get_pixel_size()
-
-    # Scale down if wider than bbox
-    if tw > w:
-        font_size = max(1, int(font_size * w / tw))
-        layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+    if allow_wrap and '\n' not in text:
+        # Let Pango wrap at the intended line count by constraining width
+        layout.set_width(int(w * Pango.SCALE))
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_text(text, -1)
+        tw, th = layout.get_pixel_size()
+        # Scale down if it wrapped to more lines than intended
+        while th > h and font_size > 1:
+            font_size = max(1, int(font_size * h / th))
+            layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+            layout.set_text(text, -1)
+            tw, th = layout.get_pixel_size()
+    else:
+        # Single line or explicit \n — measure unwrapped first
+        layout.set_width(-1)
         layout.set_text(text, -1)
         tw, th = layout.get_pixel_size()
 
-    # Scale down if taller than bbox (multi-line overflow)
-    if th > h:
-        font_size = max(1, int(font_size * h / th))
-        layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
-        layout.set_text(text, -1)
-        tw, th = layout.get_pixel_size()
+        # Scale down if wider than bbox
+        if tw > w:
+            font_size = max(1, int(font_size * w / tw))
+            layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+            layout.set_text(text, -1)
+            tw, th = layout.get_pixel_size()
+
+        # Scale down until text fits height
+        while th > h and font_size > 1:
+            font_size = max(1, int(font_size * h / th))
+            layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+            layout.set_text(text, -1)
+            tw, th = layout.get_pixel_size()
 
     # Now apply alignment and width for final render
     pango_align = {
@@ -327,6 +343,14 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
     }.get(alignment, Pango.Alignment.CENTER)
     layout.set_alignment(pango_align)
     layout.set_width(int(w * Pango.SCALE))
+    tw, th = layout.get_pixel_size()
+
+    # Re-check after width constraint — Pango may wrap due to kerning/rounding
+    while th > h and font_size > 1:
+        font_size = max(1, int(font_size * h / th))
+        layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+        layout.set_text(text, -1)
+        tw, th = layout.get_pixel_size()
 
     # Vertically centre within bbox
     text_y = y + (h - th) / 2
@@ -339,7 +363,7 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
         cr.translate(-cx, -cy)
 
     if "background" in effects:
-        _draw_text_background(cr, x, y, w, h, effects["background"])
+        _draw_text_background(cr, x, text_y, w, th, effects["background"])
 
     if "shadow" in effects:
         shadow = effects["shadow"]
@@ -473,6 +497,20 @@ def _draw_exotic(cr, text, font_entry, x, y, w, h, params):
         return
 
     positions = engine(text, char_metrics, x, y, w, h, params)
+
+    # Scale down if positions exceed bbox height
+    if positions:
+        max_ch = max(m["height"] for m in char_metrics)
+        actual_h = max(p["y"] for p in positions) - min(p["y"] for p in positions) + max_ch
+        if actual_h > h and font_size > 1:
+            font_size = max(1, int(font_size * h / actual_h))
+            layout.set_font_description(make_font_desc(font_entry, font_size, requested_style))
+            char_metrics = []
+            for char in text:
+                layout.set_text(char, -1)
+                cw, ch = layout.get_pixel_size()
+                char_metrics.append({"width": cw, "height": ch})
+            positions = engine(text, char_metrics, x, y, w, h, params)
 
     if "background" in effects:
         _draw_text_background(cr, x, y, w, h, effects["background"])
@@ -621,9 +659,8 @@ def render_poster_cairo(
 
                 layout_type = element.get("layout", "straight")
                 font_size_ratio = element.get("font_size_ratio", 0.8)
-                # Approximate initial font size the same way the layout engines do
-                num_lines = max(text.count("\n") + 1, 1)
-                approx_font_size = max(1, int((box_h / num_lines) * font_size_ratio))
+                intended_lines = element.get("lines", max(text.count("\n") + 1, 1))
+                approx_font_size = max(1, int((box_h / intended_lines) * font_size_ratio))
 
                 _log(
                     f"Render element {element.get('order', '?')} ({element.get('role', '?')}): "
@@ -643,22 +680,11 @@ def render_poster_cairo(
                     cr.stroke()
                     cr.restore()
 
-                # Draw text background if specified
-                text_bg = element.get("text_background")
-                if text_bg:
-                    cr.save()
-                    bg_color = _normalize_color(text_bg.get("color", [0, 0, 0]))
-                    bg_opacity = text_bg.get("opacity", 0.7)
-                    bg_padding = text_bg.get("padding", 10)
-                    cr.set_source_rgba(bg_color[0], bg_color[1], bg_color[2], bg_opacity)
-                    cr.rectangle(x1 - bg_padding, y1 - bg_padding,
-                               box_w + 2*bg_padding, box_h + 2*bg_padding)
-                    cr.fill()
-                    cr.restore()
-
                 params = {
                     "layout":              layout_type,
                     "font_size_ratio":     font_size_ratio,
+                    "intended_lines":      intended_lines,
+                    "role":                element.get("role", ""),
                     "rotation":            element.get("rotation", 0),
                     "sagitta_fraction":    element.get("sagitta_fraction", 0.25),
                     "max_letter_rotation": element.get("max_letter_rotation", 10),
@@ -703,24 +729,6 @@ def render_poster_cairo(
             f.write(png_bytes)
         _log(f"Render: saved PNG → {output_path}")
 
-        if render_svg:
-            try:
-                svg_str = render_svg_layer(
-                    poster_json=poster_json,
-                    width=width,
-                    height=height,
-                    font_library=font_library,
-                    layout_engines=LAYOUT_ENGINES,
-                    make_font_desc=make_font_desc,
-                    get_font=get_font,
-                    background_image_path=svg_background_path,
-                )
-                svg_path = output_path.replace(".png", ".svg")
-                with open(svg_path, "w", encoding="utf-8") as f:
-                    f.write(svg_str)
-                print(f"Saved SVG to: {svg_path}")
-            except Exception as e:
-                print(f"[SVG ERROR] {e}")
 
     return output_bytes_list[0] if len(output_bytes_list) == 1 else output_bytes_list
     

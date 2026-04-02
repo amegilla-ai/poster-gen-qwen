@@ -6,12 +6,19 @@
   <div style="font-size:0.65rem; color:var(--success); margin-bottom:0.75rem;">✓ Saved</div>
   {% endif %}
 
-  {% for key, label, field_name in [
-      ("image_prompt", "Design LoRA (image-prompt)", "image_prompt_path"),
-      ("layout",       "Layout LoRA",                "layout_path")
+  {% for key, label, field_name, enabled in [
+      ("image_prompt", "Design LoRA (image-prompt)", "image_prompt_path", lora_image_prompt_enabled),
+      ("layout",       "Layout LoRA",                "layout_path",       lora_layout_enabled)
   ] %}
   <div style="margin-bottom:0.75rem;">
-    <div style="font-size:0.6rem; color:var(--muted); letter-spacing:0.08em; text-transform:uppercase; margin-bottom:0.25rem;">{{ label }}</div>
+    <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
+      <div style="font-size:0.6rem; color:var(--muted); letter-spacing:0.08em; text-transform:uppercase;">{{ label }}</div>
+      <button type="button" class="btn {{ 'primary' if enabled else 'ghost' }}"
+              style="font-size:0.55rem; padding:0.2rem 0.55rem; flex-shrink:0;"
+              hx-post="/admin/lora/toggle/{{ key }}"
+              hx-target="#lora-config"
+              hx-swap="innerHTML">{{ 'ON' if enabled else 'OFF' }}</button>
+    </div>
     <div style="display:flex; gap:0.4rem; align-items:center;">
       <input type="text" name="{{ field_name }}" id="lora-{{ key }}"
              value="{{ lora.get(key, '') }}"

@@ -24,8 +24,9 @@ class LLMClient:
         from utilities.backends import get_backend
         self.backend = get_backend()
         self.endpoint = (endpoint or LLM_ENDPOINT).rstrip("/")
-        # Persistent session — reuses TCP connections across all calls
         self._session = requests.Session()
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
 
     def _url(self):
         return f"{self.endpoint}/chat/completions"
@@ -60,6 +61,8 @@ class LLMClient:
 
         if "usage" in result:
             u = result["usage"]
+            self.prompt_tokens += u.get("prompt_tokens", 0)
+            self.completion_tokens += u.get("completion_tokens", 0)
             logger.info(f"Tokens: {u.get('prompt_tokens','?')} prompt + {u.get('completion_tokens','?')} completion")
 
         return content
@@ -104,23 +107,33 @@ class LLMClient:
             max_tokens=max_tokens,
         )
 
-        resp = self._session.post(self._url(), json=payload, timeout=VLM_REQUEST_TIMEOUT)
+        from utilities.config import VLM_ENDPOINT
+        vlm_url = VLM_ENDPOINT.rstrip("/") + "/chat/completions"
+        resp = self._session.post(vlm_url, json=payload, timeout=VLM_REQUEST_TIMEOUT)
         if resp.status_code != 200:
             raise Exception(f"VLM request failed: {resp.status_code} - {resp.text}")
 
-        return resp.json()["choices"][0]["message"]["content"]
+        result = resp.json()
+        if "usage" in result:
+            u = result["usage"]
+            self.prompt_tokens += u.get("prompt_tokens", 0)
+            self.completion_tokens += u.get("completion_tokens", 0)
+        return result["choices"][0]["message"]["content"]
 
     def parse_json_response(self, response: str) -> Dict[str, Any]:
-        content = response.strip()
+        import re
+        content = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL).strip()
         if "```json" in content:
             content = content.split("```json")[1].split("```")[0].strip()
         elif "```" in content:
             content = content.split("```")[1].split("```")[0].strip()
+        last_brace = content.rfind("}")
+        if last_brace != -1:
+            content = content[:last_brace + 1]
         try:
             return json.loads(content)
         except json.JSONDecodeError:
             # Strip trailing commas and retry
-            import re
             sanitized = re.sub(r",\s*([}\]])", r"\1", content)
             try:
                 return json.loads(sanitized)

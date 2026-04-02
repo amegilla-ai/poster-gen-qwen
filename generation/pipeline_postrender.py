@@ -1,53 +1,66 @@
 """Post-render refinement pipeline — render → VLM critique → adjust → re-render"""
 import json
+import time
 from generation.pipeline import Pipeline
 from utilities.config import LLM_BASE_MODEL
-from utilities.logging import log
+from utilities.logging import log, start_log, summary_log
 
 
 class PipelinePostRender(Pipeline):
     """Extends Pipeline with a VLM refinement loop after initial render."""
 
     def generate(self, output_path="posters/"):
-        from utilities.logging import log
         from concurrent.futures import ThreadPoolExecutor
-
+        t0 = time.time()
+        start_log(self.id)
+        summary_log(self.id, "Stage 1: Design — generating image prompt & palette")
         self._stage("design")
         design = self._stage_design()
+        summary_log(self.id, f"Stage 1 done — style: {', '.join(design.get('style_tags', []))}")
 
         # Image gen (ComfyUI) ║ Layout (vLLM) in parallel — independent
         self._stage("image_layout")
+        summary_log(self.id, "Stage 2+3: Image generation & layout (parallel)")
         with ThreadPoolExecutor(max_workers=2) as pool:
             img_f = pool.submit(self._stage_image_generation, {**self.poster_input, **design})
             layout_f = pool.submit(self._stage_layout, design)
             bg = img_f.result()
             layout = layout_f.result()
+        summary_log(self.id, f"Stage 2+3 done — {len(layout.get('elements', []))} elements laid out")
 
         poster_data = {**self.poster_input, **design, **layout}
 
         # VLM analyses background + layout, adjusts colors/bbox before font selection
         self._stage("vlm")
+        summary_log(self.id, "Stage 4: VLM analysis — refining bboxes & colours")
         vlm = self._stage_vlm_analysis(poster_data, bg)
         merged = {**poster_data, "elements": vlm["elements"]}
+        summary_log(self.id, "Stage 4 done")
 
         # Typography uses VLM-adjusted layout
         self._stage("typography")
+        summary_log(self.id, "Stage 5: Typography — selecting fonts and effects")
         typo = self._stage_typography(merged)
 
         # Initial render
         self._stage("rendering")
+        summary_log(self.id, "Stage 6: Initial render")
         text_layer = self._stage_rendering(typo)
         draft = self.composer.compose(bg, text_layer)
 
         # Post-render refinement loop — VLM reviews full composed poster
         self._stage("refining")
+        summary_log(self.id, "Stage 7: Post-render refinement loop")
         refined = self._refinement_loop(typo, bg, draft, iterations=2)
 
         # Final render
         self._stage("rendering")
+        summary_log(self.id, "Stage 8: Final render")
         final_text = self._stage_rendering(refined)
         final = self.composer.compose(bg, final_text)
-        return self._save_poster(final, output_path)
+        path = self._save_poster(final, output_path)
+        summary_log(self.id, f"Done in {time.time()-t0:.1f}s → {path}")
+        return path
 
     def _refinement_loop(self, layout_data, bg, rendered, iterations=2):
         current_layout = layout_data
@@ -83,7 +96,7 @@ class PipelinePostRender(Pipeline):
             "elements": layout_data["elements"],
             "palette": layout_data.get("palette") or self.poster_input.get("palette", {}),
         }
-        user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2)
+        user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2) + " /no_think"
         response = self.client.generate_with_image(user_message, rendered_poster, model=LLM_BASE_MODEL)
         return self.client.parse_json_response(response)
 

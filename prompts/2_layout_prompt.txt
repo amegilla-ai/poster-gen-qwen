@@ -43,8 +43,9 @@ Minimum margin: x0 ≥ 50, y0 ≥ 50, x1 ≤ 950, y1 ≤ 950.
 Place text according to the design brief and readable poster layout.
 
 POSITIONING:
-  - Distribute elements across the full canvas height — do not cluster in the center.
-  - No two element bboxes should overlap by more than 10% of the smaller bbox area.
+  - Distribute elements across the full canvas height — do not cluster in the center or bottom.
+  - NO OVERLAPS. Bboxes must not overlap each other. Check every pair before committing.
+    A bbox starting where another ends is fine — a bbox covering the same y range as another is not.
   - A VLM stage will see the actual background image and fine-tune bbox and color.
     Your job is to produce a strong layout structure — the VLM handles image-dependent adjustments.
   - Center alignment elements can be positioned freely on the x axis as long as
@@ -62,11 +63,15 @@ Use role as the guide:
   - body:                0.25–0.45
   - credit / decorative: 0.20–0.35
 
+Minimum legible font size is 20px on a 1000-unit canvas. The rendered font size is approximately (bbox_height / lines) * font_size_ratio. Ensure the bbox is tall enough that this result is at least 20. A body element with 3 lines and ratio 0.35 needs a bbox height of at least 172 units.
+
 ═══════════════════════════════
 ALIGNMENT
 ═══════════════════════════════
 Valid values: left | center | right
 Applies to all lines within the bbox.
+
+Alignment is a design statement, not a default. It should feel intentional and consistent with the overall visual character of the poster — the same way a designer would make a deliberate typographic choice.
 
 ═══════════════════════════════
 COLOR

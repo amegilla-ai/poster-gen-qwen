@@ -22,7 +22,9 @@
   <div class="field-label">LoRA adapter paths</div>
   <div class="field-hint">Set checkpoint paths before starting vLLM. These are passed as <code>--lora-modules</code>.</div>
   <div id="lora-config">
-    {% include "lora_config_fragment.html" %}
+    {% with lora_image_prompt_enabled=lora_image_prompt_enabled, lora_layout_enabled=lora_layout_enabled %}
+      {% include "lora_config_fragment.html" %}
+    {% endwith %}
   </div>
 </div>
 

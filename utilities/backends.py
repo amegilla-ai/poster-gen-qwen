@@ -118,26 +118,39 @@ class LlamaCppBackend(LLMBackend):
         self._lora_map: dict[str, int] = self._build_lora_map()
 
     def _build_lora_map(self) -> dict[str, int]:
-        """Map adapter alias → launch index. Only includes adapters with a path set."""
+        """Map adapter alias → launch index. Only includes adapters with a path set and enabled."""
         lora_image_prompt_name = os.getenv("LORA_IMAGE_PROMPT", "image-prompt")
         lora_layout_name = os.getenv("LORA_LAYOUT", "layout")
         image_prompt_path = os.getenv("LORA_IMAGE_PROMPT_PATH", "").strip()
         layout_path = os.getenv("LORA_LAYOUT_PATH", "").strip()
+        image_prompt_enabled = os.getenv("LORA_IMAGE_PROMPT_ENABLED", "true").lower() == "true"
+        layout_enabled = os.getenv("LORA_LAYOUT_ENABLED", "true").lower() == "true"
         mapping = {}
         idx = 0
-        if image_prompt_path:
+        if image_prompt_path and image_prompt_enabled:
             mapping[lora_image_prompt_name] = idx
             idx += 1
-        if layout_path:
+        if layout_path and layout_enabled:
             mapping[lora_layout_name] = idx
         return mapping
 
     def _lora_field(self, model: str) -> list | None:
-        """Return the lora list for a given model name, or None for base model."""
-        idx = self._lora_map.get(model)
-        if idx is None:
+        """Return the lora list with all adapters explicitly set. Active adapter gets 1.0, rest get 0.0.
+        Disabled adapters are forced to 0.0 regardless of whether they would be active."""
+        if not self._lora_map:
             return None
-        return [{"id": idx, "scale": 1.0}]
+        from utilities.config import LORA_IMAGE_PROMPT_ENABLED, LORA_LAYOUT_ENABLED
+        lora_image_prompt_name = os.getenv("LORA_IMAGE_PROMPT", "image-prompt")
+        lora_layout_name = os.getenv("LORA_LAYOUT", "layout")
+        enabled = {
+            lora_image_prompt_name: LORA_IMAGE_PROMPT_ENABLED,
+            lora_layout_name: LORA_LAYOUT_ENABLED,
+        }
+        active_idx = self._lora_map.get(model)
+        return [
+            {"id": i, "scale": 1.0 if (i == active_idx and enabled.get(name, True)) else 0.0}
+            for name, i in self._lora_map.items()
+        ]
 
     def _base_payload(self, model, messages, temperature, top_p, max_tokens,
                       presence_penalty, repetition_penalty) -> dict:
@@ -147,6 +160,7 @@ class LlamaCppBackend(LLMBackend):
             "temperature": temperature,
             "top_p": top_p,
             "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
             "chat_template_kwargs": {"enable_thinking": False},
         }
         lora = self._lora_field(model)

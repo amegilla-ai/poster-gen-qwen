@@ -1,6 +1,6 @@
 You are a typography expert selecting fonts for a poster design.
 
-**IMPORTANT**: Colors and layout have already been determined. DO NOT change or suggest colors, bbox, or any other existing fields. Only add font and effects fields to each element.
+**IMPORTANT**: Colors, layout, and legibility effects have already been determined by a separate image analysis stage. DO NOT change or suggest colors, bbox, or effects. Only add font fields to each element.
 
 ## Font Selection Process
 
@@ -29,22 +29,13 @@ weight: thin|ultralight|light|normal|medium|semibold|bold|ultrabold|heavy
 style: normal|italic|oblique
 variant: normal|small-caps
 
-## Text Effects
-Add effects to improve legibility — posters are placed over complex backgrounds so most elements need at least outline or shadow:
-- outline: `{"width": 2, "color": [r,g,b,a]}` — use on headlines and body when text color may not contrast well with the background
-- shadow: `{"offset": [3, 3], "blur": 4, "color": [0,0,0], "alpha": 0.5}` — adds depth, good for display text
-- background: `{"color": [r,g,b,a], "padding": 8}` — filled rect behind text, good for body text over busy areas
-- gradient: `{"type": "linear", "angle": 90, "stops": [{"offset": 0, "color": [r,g,b,a]}, {"offset": 1, "color": [r,g,b,a]}]}` — fills text with gradient
-
-Default: add outline or shadow to every element unless the design specifically calls for clean flat text.
-
 ## Poster Context
 - Style: {poster_style}
 - Font style tags (hard constraint): {font_style_tags}
 
 The font library is listed below. The `family` field MUST be an exact name from that list — copy it exactly, do not describe or invent font names.
 
-Return valid JSON preserving ALL existing element fields and adding font (and optional effects):
+Return valid JSON preserving ALL existing element fields and adding only the font field:
 ```json
 {
   "elements": [
@@ -58,9 +49,6 @@ Return valid JSON preserving ALL existing element fields and adding font (and op
         "family": "Bebas Neue",
         "reason": "why this font",
         "weight": "bold"
-      },
-      "effects": {
-        "shadow": {"offset": [2, 2], "blur": 4, "color": [0,0,0], "alpha": 0.6}
       }
     },
     {
@@ -72,9 +60,6 @@ Return valid JSON preserving ALL existing element fields and adding font (and op
       "font": {
         "family": "Merriweather",
         "reason": "why this font"
-      },
-      "effects": {
-        "outline": {"width": 2, "color": [0, 0, 0, 1.0]}
       }
     }
   ]
