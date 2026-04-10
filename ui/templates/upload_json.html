@@ -46,9 +46,20 @@
           <select name="num_variants" style="width:100%;">
             <option value="1">1 — Single poster</option>
             <option value="2">2 — Two variants</option>
-            <option value="3" selected>3 — Three variants</option>
+            <option value="3">3 — Three variants</option>
             <option value="4">4 — Four variants</option>
+            <option value="5" selected>5 — Five variants</option>
           </select>
+        </div>
+        <div style="margin-top:0.75rem;">
+          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Refinement iterations</div>
+          <select name="refine_iterations" style="width:100%;">
+            <option value="0">0 — None</option>
+            <option value="1" selected>1 — Single pass</option>
+            <option value="2">2 — Two passes</option>
+            <option value="3">3 — Three passes</option>
+          </select>
+          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">VLM critiques the render and adjusts layout. Adds ~30s per iteration.</div>
         </div>
       </div>
 

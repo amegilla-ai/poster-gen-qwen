@@ -64,6 +64,8 @@ IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")  # "comfyui" | "diffusers"
 COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
 DIFFUSERS_MODEL_ID = os.getenv("DIFFUSERS_MODEL_ID", "black-forest-labs/FLUX.2-klein-9B")
 DIFFUSERS_NUM_STEPS = int(os.getenv("DIFFUSERS_NUM_STEPS", "20") or "20")
+# FP8 transformer: set to HF repo ID of Photoroom FP8 diffusers repo to enable
+DIFFUSERS_FP8_TRANSFORMER_REPO = os.getenv("DIFFUSERS_FP8_TRANSFORMER_REPO", "")
 PARALLEL_IMAGE_LAYOUT = os.getenv("PARALLEL_IMAGE_LAYOUT", "false").lower() == "true"
 
 # ── Sampling params (Qwen3.5 recommended, vLLM-compatible only) ──

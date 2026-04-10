@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from utilities.llm_client import LLMClient
 from utilities.config import (
     LLM_BASE_MODEL, LORA_IMAGE_PROMPT, LORA_LAYOUT, LORA_VLM,
+    LORA_IMAGE_PROMPT_ENABLED, LORA_LAYOUT_ENABLED,
     COMFYUI_URL, PROMPTS_DIR, FONTS_DIR,
     DESIGN_TEMPERATURE, TYPOGRAPHY_TEMPERATURE, TYPOGRAPHY_MAX_TOKENS,
     PARALLEL_IMAGE_LAYOUT, ENABLE_VLM,
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # Each variant gets a progressively higher temperature so LoRA 1 explores different
 # visual directions from the same input — no extra fields injected into the schema.
-VARIANT_TEMPERATURES = [0.7, 0.85, 0.95, 1.0, 1.0]
+VARIANT_TEMPERATURES = [0.5, 0.6, 0.7, 0.8, 0.9]
 
 # Process-level cache — built once per worker, reused across all jobs
 _FONT_LIBRARY_CACHE: dict | None = None
@@ -44,8 +45,8 @@ class Pipeline:
         self._font_library = None
         self._font_info = None
         self._on_stage = on_stage  # callback(stage: str)
-        self.design_model = design_model or LORA_IMAGE_PROMPT
-        self.layout_model = layout_model or LORA_LAYOUT
+        self.design_model = design_model or (LORA_IMAGE_PROMPT if LORA_IMAGE_PROMPT_ENABLED else LLM_BASE_MODEL)
+        self.layout_model = layout_model or (LORA_LAYOUT if LORA_LAYOUT_ENABLED else LLM_BASE_MODEL)
 
     def _stage(self, name: str):
         if self._on_stage:
@@ -157,6 +158,9 @@ class Pipeline:
 
     def generate_batch(self, num_variants=3, output_path="posters/", on_variant_done=None):
         start_log(self.id)
+        if hasattr(self, 'refine_iterations'):
+            from utilities.logging import log_config_with_refine
+            log_config_with_refine(self.id, self.refine_iterations)
         log(self.id, f"Batch: {num_variants} variants")
         summary_log(self.id, f"Batch: {num_variants} variants")
 
@@ -170,33 +174,34 @@ class Pipeline:
 
         self._stage("image_layout")
 
-        # Diffusers: one image at a time, each overlapped with its own layout call
+        # Diffusers: all prompts in one batched forward pass, all layouts in parallel
         from generation.background_generation_diffusers import DiffusersBackgroundGenerator
         if isinstance(self.bg_generator, DiffusersBackgroundGenerator):
             canvas = self.poster_input.get("canvas", {})
             width = canvas.get("width", 1024)
             height = canvas.get("height", 1024)
 
-            bg_list = {}
-            layouts = {}
-            for i in range(num_variants):
-                prompt = self._build_image_prompt({**self.poster_input, **designs[i]})
-                mem_before = torch.cuda.memory_allocated() // 1024 // 1024
-                summary_log(self.id, f"Variant {i}: diffusion start — {mem_before} MB allocated")
-                log(self.id, f"Diffusers variant {i}: image + layout in parallel")
-                t_img = time.time()
-                def _on_step(step, total, _id=self.id, _i=i):
-                    log(_id, f"Diffusers variant {_i}: step {step}/{total}")
+            prompts = [self._build_image_prompt({**self.poster_input, **designs[i]}) for i in range(num_variants)]
+            for i, p in enumerate(prompts):
+                log(self.id, f"[v{i}] Image prompt: {p}")
 
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    img_f = pool.submit(DiffusersBackgroundGenerator.generate_batch, [prompt], width=width, height=height, on_step=_on_step)
-                    layout_f = pool.submit(self._stage_layout, designs[i])
-                    bg_list[i] = img_f.result()[0]
-                    img_elapsed = time.time() - t_img
-                    layouts[i] = layout_f.result()
-                    layout_elapsed = time.time() - t_img
-                mem_after = torch.cuda.memory_allocated() // 1024 // 1024
-                summary_log(self.id, f"Variant {i}: diffusion {img_elapsed:.1f}s, layout {layout_elapsed:.1f}s — {mem_after} MB allocated")
+            def _on_step(step, total):
+                log(self.id, f"Diffusers batch: step {step}/{total}")
+
+            t_img = time.time()
+            mem_before = torch.cuda.memory_allocated() // 1024 // 1024
+            summary_log(self.id, f"Diffusers batch: {num_variants} images at {width}x{height} — {mem_before} MB allocated")
+
+            with ThreadPoolExecutor(max_workers=num_variants + 1) as pool:
+                img_f = pool.submit(DiffusersBackgroundGenerator.generate_batch, prompts, width=width, height=height, on_step=_on_step)
+                layout_futures = {pool.submit(self._stage_layout, designs[i], i): i for i in range(num_variants)}
+                bg_bytes_list = img_f.result()
+                layouts = {layout_futures[f]: f.result() for f in as_completed(layout_futures)}
+
+            img_elapsed = time.time() - t_img
+            mem_after = torch.cuda.memory_allocated() // 1024 // 1024
+            summary_log(self.id, f"Diffusers batch done: {img_elapsed:.1f}s — {mem_after} MB allocated")
+            bg_list = {i: bg_bytes_list[i] for i in range(num_variants)}
 
             results = {}
             with ThreadPoolExecutor(max_workers=num_variants) as pool:
@@ -250,12 +255,12 @@ class Pipeline:
     def _generate_single_variant(self, design, variant_idx, output_path, comfyui_sem=None):
         # Layout can run immediately; image gen waits for ComfyUI semaphore
         with ThreadPoolExecutor(max_workers=2) as pool:
-            layout_f = pool.submit(self._stage_layout, design)
+            layout_f = pool.submit(self._stage_layout, design, variant_idx)
             def _image_gen():
                 if comfyui_sem:
                     with comfyui_sem:
-                        return self._stage_image_generation({**self.poster_input, **design})
-                return self._stage_image_generation({**self.poster_input, **design})
+                        return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
+                return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
             img_f = pool.submit(_image_gen)
             bg = img_f.result()
             layout = layout_f.result()
@@ -267,22 +272,45 @@ class Pipeline:
         from generation.design_layout_predictor import DesignPredictor
         t0 = time.time()
         log(self.id, "Design: start")
+        summary_log(self.id, "Design: start")
         predictor = DesignPredictor(self.client, self.prompts_dir, model=self.design_model)
         design = predictor.predict_design(self._build_sanitized_design_input())
         if not design.get("final_image_prompt"):
             raise ValueError("Design stage failed: no final_image_prompt")
-        log(self.id, f"Design: done in {time.time()-t0:.1f}s — style_tags: {design.get('style_tags')}")
+        elapsed = time.time() - t0
+        log(self.id, f"Design: done in {elapsed:.1f}s — style_tags: {design.get('style_tags')}")
         log(self.id, f"Design output:\n{json.dumps(design, indent=2)}")
+        summary_log(self.id, f"Design: done in {elapsed:.1f}s — {', '.join(design.get('style_tags', []))}")
         return design
 
-    def _stage_layout(self, design_data):
+    def _stage_layout(self, design_data, variant=None):
         from generation.design_layout_predictor import LayoutPredictor
         t0 = time.time()
-        log(self.id, "Layout: start")
+        log(self.id, "Layout: start", variant=variant)
+        summary_log(self.id, f"Layout: start", variant=variant)
         predictor = LayoutPredictor(self.client, self.prompts_dir, model=self.layout_model)
-        result = {"elements": predictor.predict_layout(self.poster_input, design_data)}
-        log(self.id, f"Layout: done in {time.time()-t0:.1f}s — {len(result['elements'])} elements")
-        log(self.id, f"Layout output:\n{json.dumps(result, indent=2)}")
+        elements = predictor.predict_layout(self.poster_input, design_data)
+        for e in elements:
+            if "bbox" in e:
+                x0, y0, x1, y1 = e["bbox"]
+                if x1 > 1000:
+                    x0 = max(0, x0 - (x1 - 1000))
+                    x1 = 1000
+                if y1 > 1000:
+                    y0 = max(0, y0 - (y1 - 1000))
+                    y1 = 1000
+                e["bbox"] = [max(0, x0), max(0, y0), x1, y1]
+        palette = design_data.get("palette", {})
+        bg_tone = palette.get("background_tone", "")
+        default_color = palette.get("font_on_dark", [0.95, 0.95, 0.95, 1.0]) if bg_tone == "dark" else palette.get("font_on_light", [0.08, 0.08, 0.08, 1.0])
+        for e in elements:
+            if "color" not in e:
+                e["color"] = default_color
+        result = {"elements": elements}
+        elapsed = time.time() - t0
+        log(self.id, f"Layout: done in {elapsed:.1f}s — {len(result['elements'])} elements", variant=variant)
+        log(self.id, f"Layout output:\n{json.dumps(result, indent=2)}", variant=variant)
+        summary_log(self.id, f"Layout: done in {elapsed:.1f}s — {len(result['elements'])} elements", variant=variant)
         return result
 
     def _build_image_prompt(self, poster_data: dict) -> str:
@@ -307,44 +335,52 @@ class Pipeline:
         prompt += ". No text, no typography, no letters, no words, no signatures."
         return prompt
 
-    def _stage_image_generation(self, poster_data):
+    def _stage_image_generation(self, poster_data, variant=None):
         canvas = poster_data["canvas"]
         prompt = self._build_image_prompt(poster_data)
         negative_prompt = poster_data.get("final_negative_prompt") or None
         t0 = time.time()
-        log(self.id, f"Image generation: start — {canvas['width']}x{canvas['height']}")
-        log(self.id, f"Image prompt: {prompt}")
-        summary_log(self.id, f"Stage 2: Image generation start — {canvas['width']}x{canvas['height']}")
+        v = f"[v{variant}] " if variant is not None else ""
+        log(self.id, f"{v}Image generation: start — {canvas['width']}x{canvas['height']}")
+        log(self.id, f"{v}Image prompt: {prompt}")
+        summary_log(self.id, f"{v}Image gen: start — {canvas['width']}x{canvas['height']}")
         self.bg_generator.submit_job(
             prompt, width=canvas["width"], height=canvas["height"],
-            workflow_path="Flux2-Klein-9B.json", negative_prompt=negative_prompt,
+            workflow_path="Flux2-Klein-4B.json", negative_prompt=negative_prompt,
         )
         result = self.bg_generator.wait_for_completion(timeout=600)
         elapsed = time.time() - t0
-        log(self.id, f"Image generation: done in {elapsed:.1f}s")
-        summary_log(self.id, f"Stage 2: Image generation done in {elapsed:.1f}s")
+        log(self.id, f"{v}Image generation: done in {elapsed:.1f}s")
+        summary_log(self.id, f"{v}Image gen: done in {elapsed:.1f}s")
         return result
 
     def _finish_variant(self, design, layout, bg, variant_idx, output_path):
         """Post-image steps shared by diffusers batch path and single-variant path."""
-        log(self.id, f"Variant {variant_idx}: finishing — {'VLM → ' if ENABLE_VLM else ''}typography → render")
+        v = variant_idx
+        t_variant = time.time()
+        log(self.id, f"finishing — {'VLM → ' if ENABLE_VLM else ''}typography → render", variant=v)
         poster_data = {**self.poster_input, **design, **layout}
         if ENABLE_VLM:
-            vlm = self._stage_vlm_analysis(poster_data, bg)
+            vlm = self._stage_vlm_analysis(poster_data, bg, variant=v)
             merged = {**poster_data, "elements": vlm["elements"]}
         else:
             merged = poster_data
-        typo = self._stage_typography(merged)
-        text_layer = self._stage_rendering(typo)
+        typo = self._stage_typography(merged, variant=v)
+        text_layer = self._stage_rendering(typo, variant=v)
+        t_compose = time.time()
         final = self.composer.compose(bg, text_layer)
+        log(self.id, f"Compose: done in {time.time()-t_compose:.1f}s", variant=v)
         vpath = str(output_path).replace(".png", f"_v{variant_idx}.png")
+        t_save = time.time()
         path = self._save_poster(final, vpath)
-        log(self.id, f"Variant {variant_idx}: saved → {path}")
+        log(self.id, f"Save: done in {time.time()-t_save:.1f}s → {path}", variant=v)
+        summary_log(self.id, f"[v{v}] Total: {time.time()-t_variant:.1f}s → {path}")
         return path
 
-    def _stage_vlm_analysis(self, layout_data, background_image):
+    def _stage_vlm_analysis(self, layout_data, background_image, variant=None):
         t0 = time.time()
-        log(self.id, "VLM analysis: start")
+        log(self.id, "VLM analysis: start", variant=variant)
+        summary_log(self.id, "VLM: start", variant=variant)
         prompt = self._load_prompt("4_vlm_analysis_prompt.txt")
 
         # Build VLM input matching training format: canvas, elements (with bbox), palette
@@ -401,15 +437,18 @@ class Pipeline:
                     f"bbox {old_bbox} → {elem['bbox']}, "
                     f"color {old_color} → {elem['color']}, "
                     f"effects {old_effects} → {elem.get('effects')}"
-                ))
-        log(self.id, f"VLM analysis: done in {time.time()-t0:.1f}s")
-        log(self.id, f"VLM output:\n{json.dumps(result, indent=2)}")
+                ), variant=variant)
+        elapsed = time.time() - t0
+        log(self.id, f"VLM analysis: done in {elapsed:.1f}s", variant=variant)
+        log(self.id, f"VLM output:\n{json.dumps(result, indent=2)}", variant=variant)
+        summary_log(self.id, f"VLM: done in {elapsed:.1f}s", variant=variant)
         return result
 
-    def _stage_typography(self, vlm_data):
+    def _stage_typography(self, vlm_data, variant=None):
         from generation.design_layout_predictor import parse_elements_response
         t0 = time.time()
-        log(self.id, "Typography: start")
+        log(self.id, "Typography: start", variant=variant)
+        summary_log(self.id, "Typography: start", variant=variant)
 
         style = self.poster_input.get("style", {})
         ps_raw = style.get("poster_style", [])
@@ -437,16 +476,16 @@ class Pipeline:
         prompt = prompt.replace("{font_style_tags}", font_style_tags)
         user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2) + " /no_think"
 
-        log(self.id, f"Typography: sending request — prompt ~{len(user_message)} chars, max_tokens={TYPOGRAPHY_MAX_TOKENS}")
+        log(self.id, f"Typography: sending request — prompt ~{len(user_message)} chars, max_tokens={TYPOGRAPHY_MAX_TOKENS}", variant=variant)
         response = self.client.generate(
             prompt=user_message, model=LLM_BASE_MODEL,
             system_prompt="You are a typography expert. Select fonts for the poster elements provided. Output ONLY valid JSON.",
             temperature=TYPOGRAPHY_TEMPERATURE, max_tokens=TYPOGRAPHY_MAX_TOKENS,
         )
-        log(self.id, f"Typography: response received — {len(response)} chars in {time.time()-t0:.1f}s")
-        log(self.id, f"Typography: raw response:\n{response}")
+        log(self.id, f"Typography: response received — {len(response)} chars in {time.time()-t0:.1f}s", variant=variant)
+        log(self.id, f"Typography: raw response:\n{response}", variant=variant)
         parsed = parse_elements_response(response)
-        log(self.id, f"Typography: parsed {len(parsed)} elements")
+        log(self.id, f"Typography: parsed {len(parsed)} elements", variant=variant)
         typo_by_order = {p.get("order", i): p for i, p in enumerate(parsed)}
         result = dict(vlm_data)
         result["elements"] = [dict(e) for e in vlm_data["elements"]]
@@ -455,24 +494,31 @@ class Pipeline:
             if t:
                 if t.get("font"):
                     elem["font"] = t["font"]
-                if t.get("effects"):
-                    elem["effects"] = t["effects"]
+                typo_effects = t.get("effects")
+                if typo_effects and isinstance(typo_effects, dict) and all(isinstance(v, dict) for v in typo_effects.values()):
+                    elem["effects"] = typo_effects
         fonts_assigned = [e.get("font", {}).get("family") for e in result["elements"]]
-        log(self.id, f"Typography: done in {time.time()-t0:.1f}s — fonts: {fonts_assigned}")
-        log(self.id, f"Typography output:\n{json.dumps(result, indent=2)}")
+        elapsed = time.time() - t0
+        log(self.id, f"Typography: done in {elapsed:.1f}s — fonts: {fonts_assigned}", variant=variant)
+        log(self.id, f"Typography output:\n{json.dumps(result, indent=2)}", variant=variant)
+        summary_log(self.id, f"Typography: done in {elapsed:.1f}s — {fonts_assigned}", variant=variant)
         return result
 
-    def _stage_rendering(self, typography_data):
+    def _stage_rendering(self, typography_data, variant=None):
         t0 = time.time()
-        log(self.id, "Rendering: start")
+        log(self.id, "Rendering: start", variant=variant)
+        summary_log(self.id, "Render: start", variant=variant)
         canvas = typography_data.get("canvas", {})
+        v_suffix = f"_v{variant}" if variant is not None else ""
         poster_data = [{"size": (canvas.get("width", 600), canvas.get("height", 600)),
                         "content": typography_data,
-                        "image": f"{typography_data.get('poster_id','output')}.png"}]
-        result = render_poster_cairo(poster_data, output_prefix="rendered", normalized_size=1000,
+                        "image": f"{typography_data.get('poster_id','output')}{v_suffix}.png"}]
+        result = render_poster_cairo(poster_data, output_prefix=f"rendered{v_suffix}", normalized_size=1000,
                                      output_dir="rendered/", show_bboxes=False, bbox_color=(1, 0, 0), bbox_line_width=2,
-                                     log_fn=lambda msg: log(self.id, msg))
-        log(self.id, f"Rendering: done in {time.time()-t0:.1f}s")
+                                     log_fn=lambda msg: log(self.id, msg, variant=variant))
+        elapsed = time.time() - t0
+        log(self.id, f"Rendering: done in {elapsed:.1f}s", variant=variant)
+        summary_log(self.id, f"Render: done in {elapsed:.1f}s", variant=variant)
         return result
 
     def _save_poster(self, poster_bytes, output_path):

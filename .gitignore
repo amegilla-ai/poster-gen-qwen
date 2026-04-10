@@ -13,3 +13,7 @@ logs
 tests
 ui/unsloth*
 ui/rendered
+/posters
+/test_posters
+/tests
+/models

@@ -185,14 +185,14 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
                    headline: str = Form(""), subheading: str = Form(""),
                    body: str = Form(""), tagline: str = Form(""),
                    text_style: str = Form(""), pipeline_type: str = Form("standard"),
-                   num_variants: int = Form(1)):
+                   num_variants: int = Form(1), refine_iterations: int = Form(1)):
     data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
     poster_json = build_poster_json(data)
     poster_id = poster_json["poster_id"]
 
     JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
-    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
-    add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type})")
+    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants, refine_iterations)
+    add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
     return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
 
@@ -200,14 +200,14 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
 async def regenerate(request: Request, background_tasks: BackgroundTasks,
                      poster_json_str: str = Form(""),
                      pipeline_type: str = Form("standard"),
-                     num_variants: int = Form(1)):
+                     num_variants: int = Form(1), refine_iterations: int = Form(1)):
     poster_json = json.loads(poster_json_str)
     poster_json["poster_id"] = str(uuid.uuid4())
     poster_id = poster_json["poster_id"]
 
     JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
-    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants)
-    add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type})")
+    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants, refine_iterations)
+    add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
     return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
 
@@ -246,7 +246,7 @@ async def download_variant(poster_id: str, variant: int):
     return {"error": "Variant not found"}
 
 
-async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, num_variants: int):
+async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, num_variants: int, refine_iterations: int = 1):
     JOBS[poster_id]["status"] = "running"
     add_log(f"Job {poster_id[:8]} started")
 
@@ -262,6 +262,7 @@ async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, nu
                 pipeline_postrender, poster_input=poster_json,
                 output_path=str(root_path / "posters" / f"{poster_id}.png"), on_stage=on_stage,
                 num_variants=num_variants, on_variant_done=on_variant_done,
+                refine_iterations=refine_iterations,
             )
         elif pipeline_type == "compare":
             # Run LoRA then base model sequentially to avoid concurrent diffusers OOM
@@ -313,12 +314,11 @@ SETTINGS_KEYS = [
     "VLLM_ENDPOINT", "VLLM_BASE_MODEL",
     "VLLM_GPU_MEMORY_UTILIZATION", "VLLM_MAX_MODEL_LEN", "VLLM_MAX_NUM_SEQS", "VLLM_MAX_NUM_BATCHED_TOKENS", "VLLM_QUANTIZATION", "VLLM_DTYPE", "VLLM_ATTENTION_BACKEND",
     "LLAMACPP_ENDPOINT", "LLAMACPP_MODEL", "LLAMACPP_MMPROJ", "LLAMACPP_HOST", "LLAMACPP_PORT",
-    "LLAMACPP_VLM_MODEL", "LLAMACPP_VLM_MMPROJ",
     "LLAMACPP_N_GPU_LAYERS", "LLAMACPP_CTX_SIZE", "LLAMACPP_BATCH_SIZE", "LLAMACPP_UB_SIZE",
-    "LLAMACPP_N_PARALLEL", "LLAMACPP_FLASH_ATTN", "LLAMACPP_NO_MMAP",
+    "LLAMACPP_N_PARALLEL", "LLAMACPP_FLASH_ATTN", "LLAMACPP_NO_MMAP", "LLAMACPP_K_CACHE", "LLAMACPP_V_CACHE",
     "LORA_IMAGE_PROMPT", "LORA_LAYOUT",
     "LORA_IMAGE_PROMPT_ENABLED", "LORA_LAYOUT_ENABLED",
-    "IMAGE_BACKEND", "COMFYUI_URL", "DIFFUSERS_MODEL_ID", "DIFFUSERS_NUM_STEPS", "PARALLEL_IMAGE_LAYOUT",
+    "IMAGE_BACKEND", "COMFYUI_URL", "DIFFUSERS_MODEL_ID", "DIFFUSERS_NUM_STEPS", "DIFFUSERS_FP8_TRANSFORMER_REPO", "PARALLEL_IMAGE_LAYOUT",
     "DESIGN_TEMPERATURE", "DESIGN_TOP_P", "DESIGN_TOP_K", "DESIGN_MAX_TOKENS", "DESIGN_PRESENCE_PENALTY",
     "LAYOUT_TEMPERATURE", "LAYOUT_TOP_P", "LAYOUT_TOP_K", "LAYOUT_MAX_TOKENS",
     "TYPOGRAPHY_TEMPERATURE", "TYPOGRAPHY_MAX_TOKENS", "LLM_BASE_MODEL",

@@ -30,12 +30,10 @@ Optional **post-render pipeline** adds a second VLM review loop after the initia
 
 | Role | Model | Notes |
 |---|---|---|
-| Base LLM | `Qwen2.5-14B-Instruct` GGUF | Served via llama-server; strong instruction following for JSON stages |
-| LoRA 1 — Design | `image-prompt` adapter | Image prompt + palette generation |
-| LoRA 2 — Layout | `layout` adapter | Bbox, layout, alignment, rotation |
-| LoRA 3 — Typography | `typography` adapter | Font family + weight/style selection from library; planned |
-| VLM | `Qwen3.5-9B` or `Qwen3-VL` | Color, bbox, and effects decisions from background image; served separately |
-| Image gen | FLUX.2 Klein 9B | `black-forest-labs/FLUX.2-klein-9B` via ComfyUI or diffusers |
+| LLM + VLM | `Qwen3.5-35B-A3B-FP8` | vLLM via `hellohal2064/vllm-qwen3.5-gb10`; handles all JSON stages and VLM vision calls |
+| LoRA 1 - Design | `image-prompt` adapter | Image prompt + palette generation; trained with `~/qwen-train` |
+| LoRA 2 - Layout | `layout` adapter | Bbox, layout, alignment, rotation; trained with `~/qwen-train` |
+| Image gen | FLUX.2 Klein | `black-forest-labs/FLUX.2-klein-9B` via ComfyUI or diffusers |
 
 ### Multi-variant batch
 
@@ -51,21 +49,31 @@ Sequential image gen was chosen over batched forward pass to avoid OOM on 128GB 
 ### Requirements
 
 - Python 3.12+
-- llama-server (`llama.cpp`) serving `Qwen3.5-9B` GGUF with LoRA adapters — see **Starting services** below
+- llama-server (`llama.cpp`) serving `Qwen3.5-35B-A3B` GGUF with `--mmproj` and LoRA adapters — see **Starting services** below
 - FLUX.2 Klein 9B via ComfyUI or: `huggingface-cli download black-forest-labs/FLUX.2-klein-9B`
 - Cairo + Pango for rendering
 - `fonts/fonts.conf` must exist (points fontconfig at `fonts/font_dir`)
 
 ### Starting services
 
-Use the admin UI or run directly:
+**vLLM (LLM + LoRA adapters)**
+
+Uses `hellohal2064/vllm-qwen3.5-gb10` (custom GB10/SM121 build, vLLM 0.17.1):
 
 ```bash
-python utilities/start_models.py          # starts vLLM + ComfyUI in separate terminals
-python utilities/start_models.py stop     # kills ports 8051 and 8188
+docker rm -f vllm-server && docker compose -f models/docker-compose.vllm.yml up
 ```
 
-vLLM launch is fully configured from `.env` — set parameters in the admin UI and restart.
+Config is in `models/docker-compose.vllm.yml`. LoRA adapters are mounted from `~/qwen-train/outputs/` and passed via `--lora-modules`. The pipeline selects adapters per-request by sending `model: "image-prompt"` or `model: "layout"` to the OpenAI-compatible endpoint.
+
+To disable LoRAs temporarily, set `LORA_IMAGE_PROMPT_ENABLED=false` and `LORA_LAYOUT_ENABLED=false` in `.env` and remove the `--enable-lora` / `--lora-modules` lines from the compose file before restarting.
+
+**ComfyUI**
+
+```bash
+python utilities/start_models.py          # starts ComfyUI in a new terminal
+python utilities/start_models.py stop     # kills ports 8004, 8051, and 8188
+```
 
 ### Running the UI
 
@@ -80,24 +88,21 @@ All config is persisted to `.env` at the project root and editable via the admin
 
 ```bash
 # LLM backend
-LLM_BACKEND=llamacpp
-LLM_BASE_MODEL=Qwen3.5-9B
+LLM_BACKEND=vllm
+LLM_BASE_MODEL=/models/Qwen3.5-35B-A3B-FP8/snapshots/<snapshot-id>
 
-# llama-server endpoint + launch params
-LLAMACPP_ENDPOINT=http://127.0.0.1:8052/v1
-LLAMACPP_MODEL=/path/to/Qwen3.5-9B-UD-Q4_K_XL.gguf
-LLAMACPP_MMPROJ=/path/to/mmproj-F32.gguf   # required for VLM vision calls
-LLAMACPP_PORT=8052
-LLAMACPP_N_GPU_LAYERS=999
-LLAMACPP_CTX_SIZE=128000
+# vLLM endpoint (served via models/docker-compose.vllm.yml on port 8004)
+VLLM_ENDPOINT=http://127.0.0.1:8004/v1
 
-# LoRA adapter names
+# LoRA adapter names (must match --lora-modules names in docker-compose.vllm.yml)
 LORA_IMAGE_PROMPT=image-prompt
 LORA_LAYOUT=layout
 
-# LoRA checkpoint paths (set via admin UI)
-LORA_IMAGE_PROMPT_PATH=/path/to/image-prompt-lora.gguf
-LORA_LAYOUT_PATH=/path/to/layout-lora.gguf
+# LoRA adapter paths on host (mounted into container, trained with ~/qwen-train)
+LORA_IMAGE_PROMPT_PATH=/home/haidij/qwen-train/outputs/lora1_design
+LORA_LAYOUT_PATH=/home/haidij/qwen-train/outputs/lora2_layout
+LORA_IMAGE_PROMPT_ENABLED=true
+LORA_LAYOUT_ENABLED=true
 
 # Image backend
 IMAGE_BACKEND=comfyui
@@ -170,11 +175,10 @@ utilities/
 ```
 
 ## Notes
+- **LoRA adapter prep**: before loading adapters into vLLM, two post-training steps are required: (1) remap safetensors keys to strip the `model.language_model` VL nesting prefix (see `docs/lora-training-and-serving.md` Problem 3); (2) remove Unsloth-injected fields from `adapter_config.json` (`target_parameters`, `auto_mapping`) — these cause vLLM to load the adapter silently without applying the weights (see Problem 4). Commands are in `claude_commands.md`.
 - **Thinking mode**: the LoRA chat template re-enables thinking by default — all LLM requests include `chat_template_kwargs: {"enable_thinking": false}`
 - **llama.cpp LoRA routing**: LoRAs are loaded at launch with `--lora-init-without-apply`; index 0=image-prompt, 1=layout. Every request explicitly sets all adapters — active one at `scale: 1.0`, all others at `scale: 0.0`. This prevents adapter bleed-through across requests. Base model calls also send all adapters at `0.0`. Implemented in `LlamaCppBackend._lora_field()` (`utilities/backends.py`).
-- **VLM requires `--mmproj`** at llama-server launch — set `LLAMACPP_MMPROJ` in `.env`
+- **VLM uses the same llama-server instance** as the LLM stages — `--mmproj` is set at launch (`LLAMACPP_MMPROJ`); text-only requests simply don't include an image
 - FLUX output dimensions are rounded to multiples of 8/16 — a 1080x1080 canvas produces a 1072x1072 image; the compositor resizes the text layer to match
 - **Font config**: static `fonts/fonts.conf` points fontconfig at `fonts/font_dir`. `FONTCONFIG_FILE` env var is set before Pango imports. Font library built once per process via `fc-list`, cached in memory and in `fonts/font_info_cache.txt`
 - **Logging**: each job writes a `.log` (verbose, all decisions) and a `.summary.log` (stage timings, visible in admin UI) to `logs/`
-LoRA qwen_qwen2.5-14b-instruct_1774941996 is layout
-LoRA qwen_qwen2.5-14b-instruct_1774891391 is design

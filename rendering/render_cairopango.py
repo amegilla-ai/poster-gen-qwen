@@ -696,7 +696,7 @@ def render_poster_cairo(
                     "spacing":             element.get("spacing", 0),
                     "start_angle":         element.get("start_angle", -90),
                     "alignment":           element.get("alignment", "center"),
-                    "effects":             element.get("effects", {}),
+                    "effects":             {k: v for k, v in (element.get("effects") if isinstance(element.get("effects"), dict) else {}).items() if isinstance(v, dict)},
                     "style":               requested_style,
                 }
 

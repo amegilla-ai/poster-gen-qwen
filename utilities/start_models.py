@@ -140,9 +140,6 @@ def _start_vllm_terminal():
     subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
 
 
-# Keep old name as alias so any external callers don't break
-start_vllm_terminal = _start_vllm_terminal
-
 
 def _build_llamacpp_lora_flags() -> str:
     """Build --lora flag for llama-server (index order: image-prompt=0, layout=1).
@@ -212,51 +209,6 @@ def _start_llamacpp_terminal():
     subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
 
 
-def _start_vlm_terminal():
-    """Start a separate llama-server instance for the VLM stage (vision model, no LoRAs)."""
-    load_env()
-    model      = os.environ.get("LLAMACPP_VLM_MODEL", os.environ.get("LLAMACPP_MODEL", ""))
-    mmproj     = os.environ.get("LLAMACPP_VLM_MMPROJ", os.environ.get("LLAMACPP_MMPROJ", "")).strip()
-    host       = os.environ.get("LLAMACPP_HOST", "0.0.0.0")
-    port       = "8005"
-    n_gpu      = os.environ.get("LLAMACPP_N_GPU_LAYERS", "999")
-    ctx        = os.environ.get("LLAMACPP_CTX_SIZE", "128000")
-    batch      = os.environ.get("LLAMACPP_BATCH_SIZE", "8096")
-    ub         = os.environ.get("LLAMACPP_UB_SIZE", "8096")
-    flash_attn = os.environ.get("LLAMACPP_FLASH_ATTN", "true")
-    no_mmap    = os.environ.get("LLAMACPP_NO_MMAP", "true")
-    k_quant    = os.environ.get("LLAMACPP_K_CACHE", "q8_0")
-    v_quant    = os.environ.get("LLAMACPP_V_CACHE", "q8_0")
-
-    if not model:
-        print("ERROR: LLAMACPP_VLM_MODEL (or LLAMACPP_MODEL) is not set.")
-        return
-    if not mmproj:
-        print("ERROR: LLAMACPP_VLM_MMPROJ (or LLAMACPP_MMPROJ) is not set.")
-        return
-
-    print(f"Starting VLM llama-server ({model}) on port {port} in new terminal...")
-    cmd = (
-        f"LD_LIBRARY_PATH=/home/haidij/.unsloth/llama.cpp/build/bin "
-        f"/home/haidij/.unsloth/llama.cpp/build/bin/llama-server "
-        f"-m {model} "
-        f"--mmproj {mmproj} "
-        f"--host {host} "
-        f"--port {port} "
-        f"-ngl {n_gpu} "
-        f"-c {ctx} "
-        f"-b {batch} "
-        f"-ub {ub} "
-        f"--parallel 1 "
-        f"{'--flash-attn on ' if flash_attn == 'true' else ''}"
-        f"{'--no-mmap ' if no_mmap == 'true' else ''}"
-        f"--cache-type-k {k_quant} "
-        f"--cache-type-v {v_quant} "
-        "--jinja; "
-        "exec bash"
-    )
-    subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
-
 
 def start_comfyui_terminal():
     print("Starting ComfyUI on port 8188 in new terminal...")
@@ -292,7 +244,6 @@ def start_diffusers_warmup():
 START_FNS = {
     "vllm": _start_vllm_terminal,
     "llamacpp": _start_llamacpp_terminal,
-    "vlm-server": _start_vlm_terminal,
     "comfy-ui": start_comfyui_terminal,
     "diffusers": start_diffusers_warmup,
 }
@@ -308,12 +259,17 @@ def start_all():
     elif image_backend == "diffusers":
         start_diffusers_warmup()
         time.sleep(1)
-    start_vllm_terminal()
+    llm_backend = os.environ.get("LLM_BACKEND", "llamacpp")
+    if llm_backend == "vllm":
+        _start_vllm_terminal()
+    else:
+        _start_llamacpp_terminal()
     print("All services started in separate terminals")
 
 
 def stop_all():
     print("Stopping all services...")
+    subprocess.run(["fuser", "-k", "8004/tcp"], capture_output=True)
     subprocess.run(["fuser", "-k", "8051/tcp"], capture_output=True)
     subprocess.run(["fuser", "-k", "8188/tcp"], capture_output=True)
     print("Stopped")

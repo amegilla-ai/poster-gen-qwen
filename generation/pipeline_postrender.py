@@ -3,16 +3,21 @@ import json
 import time
 from generation.pipeline import Pipeline
 from utilities.config import LLM_BASE_MODEL
-from utilities.logging import log, start_log, summary_log
+from utilities.logging import log, start_log, summary_log, log_config_with_refine
 
 
 class PipelinePostRender(Pipeline):
     """Extends Pipeline with a VLM refinement loop after initial render."""
 
+    def __init__(self, *args, refine_iterations=1, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.refine_iterations = refine_iterations
+
     def generate(self, output_path="posters/"):
         from concurrent.futures import ThreadPoolExecutor
         t0 = time.time()
         start_log(self.id)
+        log_config_with_refine(self.id, self.refine_iterations)
         summary_log(self.id, "Stage 1: Design — generating image prompt & palette")
         self._stage("design")
         design = self._stage_design()
@@ -51,7 +56,7 @@ class PipelinePostRender(Pipeline):
         # Post-render refinement loop — VLM reviews full composed poster
         self._stage("refining")
         summary_log(self.id, "Stage 7: Post-render refinement loop")
-        refined = self._refinement_loop(typo, bg, draft, iterations=2)
+        refined = self._refinement_loop(typo, bg, draft, iterations=self.refine_iterations)
 
         # Final render
         self._stage("rendering")
@@ -65,6 +70,7 @@ class PipelinePostRender(Pipeline):
     def _refinement_loop(self, layout_data, bg, rendered, iterations=2):
         current_layout = layout_data
         current_render = rendered
+        passes_done = 0
         for i in range(iterations):
             updates = self._stage_postrender_vlm(current_layout, current_render)
             if not updates.get("elements"):
@@ -82,11 +88,18 @@ class PipelinePostRender(Pipeline):
                         break
                 if changed:
                     break
+            passes_done += 1
             if not changed:
+                log(self.id, f"Refinement loop: pass {i+1}/{iterations} — no changes, stopping early")
+                summary_log(self.id, f"Refinement: {passes_done} VLM pass(es) — no changes, stopped early")
                 break
+            log(self.id, f"Refinement loop: pass {i+1}/{iterations} — changes detected, re-rendering")
             current_layout = self._merge_postrender(current_layout, updates)
             text_layer = self._stage_rendering(current_layout)
             current_render = self.composer.compose(bg, text_layer)
+        else:
+            log(self.id, f"Refinement loop: completed {passes_done} pass(es)")
+            summary_log(self.id, f"Refinement: {passes_done} VLM pass(es) — completed")
         return current_layout
 
     def _stage_postrender_vlm(self, layout_data, rendered_poster):
@@ -108,9 +121,13 @@ class PipelinePostRender(Pipeline):
             upd = upd_by_order.get(elem.get("order"))
             if not upd:
                 continue
-            for k in ("bbox", "font", "effects", "color", "rotation"):
+            for k in ("bbox", "font", "color", "rotation"):
                 if k in upd:
                     elem[k] = upd[k]
+            if "effects" in upd:
+                upd_effects = upd["effects"]
+                if isinstance(upd_effects, dict):
+                    elem["effects"] = {k: v for k, v in upd_effects.items() if isinstance(v, dict)}
         return result
 
 
@@ -126,7 +143,7 @@ class PipelinePostRender(Pipeline):
         draft = self.composer.compose(bg, text_layer)
 
         # Refinement loop
-        refined = self._refinement_loop(typo, bg, draft, iterations=2)
+        refined = self._refinement_loop(typo, bg, draft, iterations=self.refine_iterations)
         final_text = self._stage_rendering(refined)
         final = self.composer.compose(bg, final_text)
 
@@ -134,8 +151,8 @@ class PipelinePostRender(Pipeline):
         return self._save_poster(final, vpath)
 
 
-def main(poster_input=None, output_path="posters/", on_stage=None, num_variants=1, on_variant_done=None, **kwargs):
-    pipe = PipelinePostRender(poster_input=poster_input, on_stage=on_stage, **kwargs)
+def main(poster_input=None, output_path="posters/", on_stage=None, num_variants=1, on_variant_done=None, refine_iterations=1, **kwargs):
+    pipe = PipelinePostRender(poster_input=poster_input, on_stage=on_stage, refine_iterations=refine_iterations, **kwargs)
     if num_variants > 1:
         return pipe.generate_batch(num_variants=num_variants, output_path=output_path, on_variant_done=on_variant_done)
     return pipe.generate(output_path)

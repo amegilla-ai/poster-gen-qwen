@@ -74,6 +74,37 @@
     </div>
   </details>
 
+  {# ── llama.cpp ── #}
+  <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
+    <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
+                    text-transform:uppercase; color:var(--muted); cursor:pointer;
+                    list-style:none; display:flex; align-items:center; justify-content:space-between;">
+      llama.cpp <span style="opacity:0.4; font-size:0.8em;">▸</span>
+    </summary>
+    <div style="padding:0.75rem; border-top:1px solid var(--rule); background:white;">
+      {{ field("Endpoint", "LLAMACPP_ENDPOINT", s.LLAMACPP_ENDPOINT) }}
+      {{ path_field("Model (GGUF)", "LLAMACPP_MODEL", s.LLAMACPP_MODEL, hint="Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf") }}
+      {{ path_field("mmproj (GGUF)", "LLAMACPP_MMPROJ", s.LLAMACPP_MMPROJ, hint="Required for VLM vision calls — mmproj-BF16.gguf") }}
+      {{ field("LoRA adapter name — design", "LORA_IMAGE_PROMPT", s.LORA_IMAGE_PROMPT) }}
+      {{ field("LoRA adapter name — layout", "LORA_LAYOUT", s.LORA_LAYOUT) }}
+      <hr>
+      <div style="font-size:0.58rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--accent); margin-bottom:0.5rem;">Server launch params</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 0.75rem;">
+        {{ field("Host", "LLAMACPP_HOST", s.LLAMACPP_HOST) }}
+        {{ field("Port", "LLAMACPP_PORT", s.LLAMACPP_PORT, "number") }}
+        {{ field("GPU layers (-ngl)", "LLAMACPP_N_GPU_LAYERS", s.LLAMACPP_N_GPU_LAYERS, "number") }}
+        {{ field("Context size (-c)", "LLAMACPP_CTX_SIZE", s.LLAMACPP_CTX_SIZE, "number") }}
+        {{ field("Batch size (-b)", "LLAMACPP_BATCH_SIZE", s.LLAMACPP_BATCH_SIZE, "number") }}
+        {{ field("UB size (-ub)", "LLAMACPP_UB_SIZE", s.LLAMACPP_UB_SIZE, "number") }}
+        {{ field("Parallel slots (--parallel)", "LLAMACPP_N_PARALLEL", s.LLAMACPP_N_PARALLEL, "number") }}
+        {{ field("KV cache type K", "LLAMACPP_K_CACHE", s.LLAMACPP_K_CACHE) }}
+        {{ field("KV cache type V", "LLAMACPP_V_CACHE", s.LLAMACPP_V_CACHE) }}
+      </div>
+      {{ toggle("Flash attention", "LLAMACPP_FLASH_ATTN", s.LLAMACPP_FLASH_ATTN) }}
+      {{ toggle("No mmap", "LLAMACPP_NO_MMAP", s.LLAMACPP_NO_MMAP) }}
+    </div>
+  </details>
+
   {# ── Image generation ── #}
   <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:3px;">
     <summary style="padding:0.6rem 0.75rem; font-size:0.65rem; letter-spacing:0.08em;
@@ -95,15 +126,24 @@
         <select name="DIFFUSERS_MODEL_ID" style="margin-bottom:0.15rem;">
           <option value="black-forest-labs/FLUX.1-schnell" {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.1-schnell" %}selected{% endif %}>FLUX.1-schnell (fast, Apache 2.0)</option>
           <option value="black-forest-labs/FLUX.1-dev"     {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.1-dev"     %}selected{% endif %}>FLUX.1-dev (quality, non-commercial)</option>
+          <option value="black-forest-labs/FLUX.2-klein-4B" {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.2-klein-4B" %}selected{% endif %}>FLUX.2 Klein 4B</option>
           <option value="black-forest-labs/FLUX.2-klein-9B" {% if s.DIFFUSERS_MODEL_ID == "black-forest-labs/FLUX.2-klein-9B" %}selected{% endif %}>FLUX.2 Klein 9B</option>
           <option value="stabilityai/stable-diffusion-xl-base-1.0" {% if s.DIFFUSERS_MODEL_ID == "stabilityai/stable-diffusion-xl-base-1.0" %}selected{% endif %}>Stable Diffusion XL</option>
-          <option value="custom" {% if s.DIFFUSERS_MODEL_ID not in ["black-forest-labs/FLUX.1-schnell","black-forest-labs/FLUX.1-dev","black-forest-labs/FLUX.2-klein-9B","stabilityai/stable-diffusion-xl-base-1.0"] %}selected{% endif %}>Custom…</option>
+          <option value="custom" {% if s.DIFFUSERS_MODEL_ID not in ["black-forest-labs/FLUX.1-schnell","black-forest-labs/FLUX.1-dev","black-forest-labs/FLUX.2-klein-4B","black-forest-labs/FLUX.2-klein-9B","stabilityai/stable-diffusion-xl-base-1.0"] %}selected{% endif %}>Custom…</option>
         </select>
         <input type="text" name="DIFFUSERS_MODEL_ID" id="diffusers-model-custom"
                value="{{ s.DIFFUSERS_MODEL_ID }}"
                placeholder="org/model-id"
                style="margin-bottom:0; font-size:0.65rem;">
         <div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">Custom HuggingFace model ID — overrides dropdown selection above</div>
+      </div>
+      <div style="margin-bottom:0.6rem;">
+        <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.2rem;">FP8 transformer repo (optional)</div>
+        <input type="text" name="DIFFUSERS_FP8_TRANSFORMER_REPO"
+               value="{{ s.DIFFUSERS_FP8_TRANSFORMER_REPO }}"
+               placeholder="e.g. Photoroom/FLUX.2-klein-4b-fp8-diffusers"
+               style="margin-bottom:0; font-size:0.65rem;">
+        <div style="font-size:0.58rem; color:var(--muted); margin-top:0.15rem;">Leave empty for BF16. Requires torchao.</div>
       </div>
       {{ toggle("Parallel image + layout", "PARALLEL_IMAGE_LAYOUT", s.PARALLEL_IMAGE_LAYOUT, hint="Run diffusers batch and layout LLM concurrently (experimental)") }}
     </div>

@@ -45,6 +45,7 @@ echo "Done. Open http://localhost:3000 (admin/admin)"
    - URL: `http://localhost:9090`
    - Click Save & test
 3. **Import dashboard:** Dashboards > Import > ID `1860` > Load > select Prometheus source > Import
+grafana: http://localhost:3071/dashboards
 
 ## Check services are running
 
@@ -52,6 +53,18 @@ echo "Done. Open http://localhost:3000 (admin/admin)"
 systemctl status prometheus
 systemctl status prometheus-node-exporter
 systemctl status grafana-server
+```
+
+## GPU Temperature
+
+The metric `gpu_temperature_celsius` is exposed automatically by `prometheus-node-exporter` on DGX Spark (port 9100, job `node`). No extra service needed.
+
+It's added as a custom panel in the Node Exporter Full dashboard (ID 1860) at `http://localhost:3071/dashboards`.
+
+To restart all services if metrics stop appearing:
+
+```bash
+sudo systemctl restart prometheus prometheus-node-exporter grafana-server
 ```
 
 ## OOM kills

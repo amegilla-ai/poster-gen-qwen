@@ -111,7 +111,7 @@ class Pipeline:
         log(self.id, f"Batch: {num_variants} variants")
 
         # Divergent design stages in parallel
-        with ThreadPoolExecutor(max_workers=min(num_variants, 4)) as pool:
+        with ThreadPoolExecutor(max_workers=min(num_variants, 5)) as pool:
             futures = {pool.submit(self._stage_design_variant, i): i for i in range(num_variants)}
             designs = {}
             for f in as_completed(futures):
@@ -119,7 +119,7 @@ class Pipeline:
 
         # Each variant completes pipeline in parallel
         results = {}
-        with ThreadPoolExecutor(max_workers=min(num_variants, 4)) as pool:
+        with ThreadPoolExecutor(max_workers=min(num_variants, 5)) as pool:
             futures = {pool.submit(self._generate_single_variant, designs[i], i, output_path): i for i in range(num_variants)}
             for f in as_completed(futures):
                 idx = futures[f]

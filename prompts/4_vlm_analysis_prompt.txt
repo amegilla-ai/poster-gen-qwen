@@ -53,6 +53,8 @@ Return colors as RGBA float arrays [r, g, b, a], values 0.0–1.0.
 BBOX ADJUSTMENT
 ═══════════════════════════════
 
+BBOX MUST BE NO LARGER THAN 1000
+
 - The background image may have a decorative border or frame. If so, identify its inner edge and treat that as the safe area. Move any bbox that overlaps the border inward so text sits fully within the safe area.
 - Identify any large plain, empty, or low-detail regions in the image — these are prime locations for text. Move elements into these regions when doing so improves legibility without breaking hierarchy.
 - Move a bbox when the current position places text over a contrast-defeating or unreadable area
@@ -63,6 +65,8 @@ BBOX ADJUSTMENT
   - Minimum height by role (in canvas units 0–1000): headline 120, subheading 80, body 70, tagline 60
   - Expand by growing the bbox outward from its center — do not just shift it
   - Only expand when the current height is below the minimum for that role
+
+MAKE SURE ALL BBOXES ARE ON THE PAGE (IE. < 1000) 
 
 ═══════════════════════════════
 EFFECTS
