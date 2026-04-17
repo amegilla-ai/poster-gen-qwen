@@ -1,6 +1,0 @@
-[12:01:53] Pipeline 30ec64bf started
-[12:01:53] Stage 1: Design — generating image prompt & palette
-[12:02:12] Stage 1 done — style: art_nouveau, early_20th_century, lithograph, elegant, botanical
-[12:02:12] Stage 2+3: Image generation & layout (parallel)
-[12:06:17] Stage 2+3 done — 4 elements laid out
-[12:06:17] Stage 4: VLM analysis — refining bboxes & colours

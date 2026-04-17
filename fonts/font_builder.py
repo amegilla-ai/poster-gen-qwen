@@ -149,6 +149,8 @@ def build_font_library(font_root: Union[str, Path]) -> Dict[str, List[FontEntry]
         file_path = Path(parts[0].strip())
         family = parts[1].strip().split(',')[0].replace('_', ' ')  # Normalize to spaces
         style = parts[2].strip().split(',')[0] if len(parts) > 2 else "Regular"
+        if style.startswith("style="):
+            style = style[len("style="):]
         
         # Parse weight from style
         weight = 400

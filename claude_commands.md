@@ -1,5 +1,232 @@
 # Commands
 
+## FLUX speed experiments [2026-04-17]
+
+Restart ComfyUI with caching enabled (keeps Qwen 4B text encoder + UNet resident between gens). Kill current process first (Ctrl-C in its terminal), then:
+
+```bash
+cd ~/ComfyUI && source custom_nodes/.venv/bin/activate && python3 main.py --listen 127.0.0.1 --disable-mmap --use-sage-attention --supports-fp8-compute --gpu-only --port 8188
+```
+
+Symlink NVFP4 weights into ComfyUI:
+
+```bash
+ln -sf ~/.cache/huggingface/hub/models--black-forest-labs--FLUX.2-klein-4b-nvfp4/snapshots/*/flux-2-klein-4b-nvfp4.safetensors ~/ComfyUI/models/unet/flux2-klein-4b-nvfp4.safetensors
+```
+
+Toggle NVFP4 for a run (BF16 default, flip to true to test NVFP4):
+
+```bash
+sed -i 's/^COMFY_USE_NVFP4=.*/COMFY_USE_NVFP4=true/' .env
+```
+
+Revert:
+
+```bash
+sed -i 's/^COMFY_USE_NVFP4=.*/COMFY_USE_NVFP4=false/' .env
+```
+
+Build and launch ComfyUI-Blackwell docker (port 8189, reuses host models):
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose build
+```
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose up -d
+```
+
+Check logs:
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose logs -f
+```
+
+Stop:
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose down
+```
+
+Point poster pipeline at docker ComfyUI instead of host (when testing NVFP4 there):
+
+```bash
+sed -i 's|^COMFYUI_URL=.*|COMFYUI_URL=http://127.0.0.1:8189|' /home/haidij/Projects/poster-gen-qwen/.env
+```
+
+## Template selection smoke tests [2026-04-17]
+
+Import + load check:
+
+```bash
+python3 -c "from generation.layout_visual_retrieval import VisualLayoutRetriever; r=VisualLayoutRetriever('data/layout_index.jsonl'); print(len(r), 'templates loaded')"
+```
+
+End-to-end select():
+
+```bash
+python3 -c "from generation.layout_visual_retrieval import VisualLayoutRetriever; r=VisualLayoutRetriever('data/layout_index.jsonl'); pj={'canvas':{'width':1028,'height':1387},'elements':[{'role':'headline','text':'A Wordy Headline','word_count':3,'chars_count':18,'lines':1},{'role':'body','text':'Body copy','word_count':30,'chars_count':200,'lines':5}]}; dd={'style_tags':['art_nouveau','warm_palette']}; out=r.select(pj,dd,k=4); print('picked',len(out)); [print(p['id'],'shared=',p['shared_tags'],'fit=',round(p['fit_score'],3),'pass=',p['_capacity_pass'],'map=',p['_slot_mapping']) for p in out]"
+```
+
+Calibrate bbox-fallback thresholds from the index:
+
+```bash
+python3 tools/calibrate_capacity_thresholds.py
+```
+
+Re-tag posters using the VLM + controlled vocabulary (test on 20 first):
+
+```bash
+cp data/layout_index.jsonl data/layout_index.jsonl.v1
+python3 tools/retag_posters.py --limit 20 --out data/layout_index.jsonl.test
+```
+
+Full run in background (backs up, concurrency 30, resume-safe, tail log separately):
+
+```bash
+cp data/layout_index.jsonl data/layout_index.jsonl.v1 && nohup python3 tools/retag_posters.py --out data/layout_index.jsonl.new --resume --concurrency 30 > logs/retag.log 2>&1 &
+```
+
+Tail the log (Ctrl-C leaves the job running):
+
+```bash
+tail -f logs/retag.log
+```
+
+Swap when the log shows `DONE.` and spot-checks pass:
+
+```bash
+mv data/layout_index.jsonl.new data/layout_index.jsonl
+```
+
+Review novel tags proposed by the VLM:
+
+```bash
+tail -n 100 logs/freeform_tags.jsonl | python3 -m json.tool --json-lines
+```
+
+Aggregate tag counts across the retag output (in-vocab + novel separately):
+
+```bash
+python3 -c "import json; from collections import Counter; vocab={l.split('#',1)[0].strip() for l in open('data/style_tag_vocabulary.txt') if l.split('#',1)[0].strip()}; c=Counter(); nc=Counter(); [c.update(json.loads(l).get('style_tags',[])) for l in open('data/layout_index.jsonl.new')]; [nc.update([t for t in json.loads(l).get('style_tags',[]) if t not in vocab]) for l in open('data/layout_index.jsonl.new')]; print('IN-VOCAB:'); [print(f'  {n:4d}  {t}') for t,n in c.most_common() if t in vocab]; print('NOVEL:'); [print(f'  {n:4d}  {t}') for t,n in nc.most_common()]"
+```
+
+Test role-priority assignment with a classic event poster:
+
+```bash
+python3 -c "from generation.layout_visual_retrieval import VisualLayoutRetriever; r=VisualLayoutRetriever('data/layout_index.jsonl'); pj={'canvas':{'width':1000,'height':1500,'orientation':'portrait'},'elements':[{'order':0,'role':'headline','text':'Midnight Sessions','word_count':2,'chars_count':17,'lines':1},{'order':1,'role':'subheading','text':'An evening of chamber music','word_count':5,'chars_count':27,'lines':1},{'order':2,'role':'footer','text':'Saturday November 14 - Doors 7pm','word_count':6,'chars_count':32,'lines':1}]}; dd={'style_tags':['vintage','theatrical']}; out=r.select(pj,dd,k=4); print('picked',len(out)); [print(p['id'],'shared=',p['shared_tags'],'fit=',round(p['fit_score'],3),'pass=',p['_capacity_pass'],'map=',p['_slot_mapping']) for p in out]"
+```
+
+Trace full select() to see where the pool shrinks:
+
+```bash
+python3 -c "import logging; logging.basicConfig(level=logging.INFO); from generation.layout_visual_retrieval import VisualLayoutRetriever; r=VisualLayoutRetriever('data/layout_index.jsonl'); pj={'canvas':{'width':1028,'height':1387},'elements':[{'role':'headline','text':'A Wordy Headline','word_count':3,'chars_count':18,'lines':1},{'role':'body','text':'Body copy','word_count':30,'chars_count':200,'lines':5}]}; dd={'style_tags':['art_nouveau','warm_palette']}; out=r.select(pj,dd,k=4); print('picked',len(out)); [print(p['id'],'shared=',p['shared_tags'],'fit=',round(p['fit_score'],3),'pass=',p['_capacity_pass'],'map=',p['_slot_mapping']) for p in out]"
+```
+
+Diagnose cascade pool sizes for a headline+body target:
+
+```bash
+python3 -c "from generation.layout_visual_retrieval import VisualLayoutRetriever, _role_composition_matches, _assign_slots; from collections import Counter; r=VisualLayoutRetriever('data/layout_index.jsonl'); target_slots=[{'order':0,'role':'headline','word_count':3,'chars_count':18,'lines':1},{'order':1,'role':'body','word_count':30,'chars_count':200,'lines':5}]; target_roles=Counter(s['role'] for s in target_slots); n_target=2; pre=[t for t in r._entries if t.get('element_count',0)>=n_target and _role_composition_matches(target_roles, Counter(s.get('role','body') for s in t.get('slots',[])))]; print('pre-filter:',len(pre)); [print(f'  cf={cf} lb={lb}: {sum(1 for t in pre if _assign_slots(target_slots, t, cf, lb) is not None)}') for cf,lb in [(1.00,0),(1.15,1),(1.30,2),(2.0,5),(5.0,10)]]"
+```
+
+Inspect the persistent logs:
+
+```bash
+tail -n 5 logs/template_selections.jsonl | python3 -m json.tool --json-lines
+tail -n 5 logs/template_selection_exceptions.jsonl | python3 -m json.tool --json-lines
+```
+
+## Enable regional ComfyUI conditioning [2026-04-16]
+
+Requires `LAYOUT_FIRST_ENABLED=true` as prerequisite.
+
+```bash
+grep -q LAYOUT_FIRST_ENABLED .env && sed -i 's/LAYOUT_FIRST_ENABLED=.*/LAYOUT_FIRST_ENABLED=true/' .env || echo 'LAYOUT_FIRST_ENABLED=true' >> .env
+grep -q COMFY_WORKFLOW_REGIONAL .env && sed -i 's/COMFY_WORKFLOW_REGIONAL=.*/COMFY_WORKFLOW_REGIONAL=true/' .env || echo 'COMFY_WORKFLOW_REGIONAL=true' >> .env
+```
+
+Disable:
+
+```bash
+sed -i 's/COMFY_WORKFLOW_REGIONAL=.*/COMFY_WORKFLOW_REGIONAL=false/' .env
+```
+
+When on, a text-zone mask is built per variant (grey where text lands, black elsewhere), uploaded to ComfyUI, and the regional workflow (`Flux2-Klein-4B-Regional.json`) applies a "calm background" sub-prompt to the masked region.
+
+## Enable layout-first + text-zone directive [2026-04-16]
+
+Edit `.env`:
+
+```bash
+echo 'LAYOUT_FIRST_ENABLED=true' >> .env
+```
+
+Default is false (keeps the existing parallel layout/image path untouched). When on, layout picks first, then a directive like "The upper third of the canvas should be visually calm..." is appended to the FLUX prompt.
+
+## Start/stop vLLM servers via docker compose [2026-04-16]
+
+Primary (A3B MoE on port 8005):
+
+```bash
+docker compose -f models/docker compose.vllm-a3b.yml up -d
+```
+
+```bash
+docker compose -f models/docker compose.vllm-a3b.yml down
+```
+
+Legacy (27B + LoRA on port 8004):
+
+```bash
+docker compose -f models/docker compose.vllm.yml up -d
+```
+
+```bash
+docker compose -f models/docker compose.vllm.yml down
+```
+
+Admin UI "Start all" now calls these via the API. Both servers can run simultaneously; watch GPU memory.
+
+## SVG export from sidecar JSON [2026-04-15]
+
+```bash
+python tools/render_svg.py posters/<poster_id>_v0.json
+```
+
+Embed bg image inline (self-contained SVG):
+
+```bash
+python tools/render_svg.py posters/<poster_id>_v0.json --embed-bg
+```
+
+## vLLM - Qwen3.5-9B with LoRAs [2026-04-12]
+
+```bash
+docker rm -f vllm-server && docker compose -f models/docker compose.vllm.yml up
+```
+
+Or standalone:
+
+```bash
+docker rm -f vllm-server && docker run --name vllm-server --gpus all --privileged --net host --shm-size 4g -v /home/haidij/.cache/huggingface/hub/models--Qwen--Qwen3.5-9B:/models/Qwen3.5-9B:ro -v /home/haidij/.unsloth/studio/exports/Qwen_Qwen3.5-9B_1774632898/checkpoint-750:/models/lora_image_prompt:ro -v /home/haidij/.unsloth/studio/exports/Qwen_Qwen3.5-9B_1774683408/checkpoint-390:/models/lora_layout:ro -e MODEL_PATH=/models/Qwen3.5-9B/snapshots/c202236235762e1c871ad0ccb60c8ee5ba337b9a -e MAX_MODEL_LEN=32768 -e GPU_MEMORY_UTIL=0.4 -e PORT=8004 -e ATTENTION_BACKEND=FLASHINFER -e TOOL_CALL_PARSER=qwen3_coder -e REASONING_PARSER=qwen3 -e OMP_NUM_THREADS=20 vllm-qwen3.5-gb10-patched --load-format fastsafetensors --enable-prefix-caching --enable-lora --lora-modules image-prompt=/models/lora_image_prompt layout=/models/lora_layout --max-num-batched-tokens 8192 --kv-cache-dtype fp8_e4m3
+```
+
+## Test Qwen3.5-9B base + LoRAs [2026-04-12]
+
+```bash
+curl -s http://localhost:8004/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"/models/Qwen3.5-9B/snapshots/c202236235762e1c871ad0ccb60c8ee5ba337b9a","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":10}' | jq .choices[0].message.content
+```
+
+```bash
+curl -s http://localhost:8004/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"image-prompt","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":10}' | jq .choices[0].message.content
+```
+
+```bash
+curl -s http://localhost:8004/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"layout","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":10}' | jq .choices[0].message.content
+```
+
+---
+
 ## Full retrain - lora1_design (no-unsloth, attention-only) [2026-04-10 16:00]
 
 ```bash
@@ -60,6 +287,26 @@ LD_LIBRARY_PATH=/home/haidij/.unsloth/llama.cpp/build/bin /home/haidij/.unsloth/
 
 ```bash
 python3 /home/haidij/Projects/poster-gen-qwen/tools/compare_lora.py
+```
+
+---
+
+## vLLM - test lora_test_ffn (clean FFN adapter, 20 steps) [2026-04-10]
+
+```bash
+docker rm -f vllm-server && docker run --name vllm-server --gpus all --privileged --net host --shm-size 4g -v /home/haidij/.cache/huggingface/hub/models--Qwen--Qwen3.5-35B-A3B-FP8:/models/Qwen3.5-35B-A3B-FP8:ro -v /home/haidij/qwen-train/outputs/lora_test_ffn/checkpoint-20:/models/lora_test_ffn:ro -e MODEL_PATH=/models/Qwen3.5-35B-A3B-FP8/snapshots/0b2752837483aa34b3db6e83e151b150c0e00e49 -e MAX_MODEL_LEN=32768 -e GPU_MEMORY_UTIL=0.4 -e PORT=8004 -e ATTENTION_BACKEND=FLASHINFER -e TOOL_CALL_PARSER=qwen3_coder -e REASONING_PARSER=qwen3 -e OMP_NUM_THREADS=20 vllm-qwen3.5-gb10-patched --load-format fastsafetensors --enable-prefix-caching --enable-lora --lora-modules test-ffn=/models/lora_test_ffn --max-num-batched-tokens 8192 --kv-cache-dtype fp8_e4m3
+```
+
+## vLLM - serve both lora1_design and lora2_layout [2026-04-10]
+
+```bash
+docker rm -f vllm-server && docker run --name vllm-server --gpus all --privileged --net host --shm-size 4g -v /home/haidij/.cache/huggingface/hub/models--Qwen--Qwen3.5-35B-A3B-FP8:/models/Qwen3.5-35B-A3B-FP8:ro -v /home/haidij/qwen-train/outputs/lora1_design/lora_adapter:/models/lora1_design:ro -v /home/haidij/qwen-train/outputs/lora2_layout/lora_adapter:/models/lora2_layout:ro -e MODEL_PATH=/models/Qwen3.5-35B-A3B-FP8/snapshots/0b2752837483aa34b3db6e83e151b150c0e00e49 -e MAX_MODEL_LEN=32768 -e GPU_MEMORY_UTIL=0.4 -e PORT=8004 -e ATTENTION_BACKEND=FLASHINFER -e TOOL_CALL_PARSER=qwen3_coder -e REASONING_PARSER=qwen3 -e OMP_NUM_THREADS=20 vllm-qwen3.5-gb10-patched --load-format fastsafetensors --enable-prefix-caching --enable-lora --lora-modules image-prompt=/models/lora1_design layout=/models/lora2_layout --max-num-batched-tokens 8192 --kv-cache-dtype fp8_e4m3
+```
+
+Then test with compare_lora.py (edit LORA_MODEL to "image-prompt" first), or quick curl:
+
+```bash
+curl -s http://localhost:8004/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"image-prompt","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":10}' | jq .choices[0].message.content
 ```
 
 ---

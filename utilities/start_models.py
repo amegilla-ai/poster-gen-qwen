@@ -241,11 +241,59 @@ def start_diffusers_warmup():
     threading.Thread(target=_load, daemon=True).start()
 
 
+def _compose_path(name: str) -> Path:
+    """Return absolute path to a docker-compose file under models/."""
+    return Path(__file__).resolve().parents[1] / "models" / name
+
+
+def _compose_up(filename: str):
+    """Bring up a compose stack in detached mode. Non-blocking — the container
+    loads weights on its own schedule; admin UI polls /health via _check_alive."""
+    path = _compose_path(filename)
+    subprocess.Popen(
+        ["docker", "compose", "-f", str(path), "up", "-d"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def _compose_down(filename: str):
+    path = _compose_path(filename)
+    subprocess.run(
+        ["docker", "compose", "-f", str(path), "down"],
+        capture_output=True,
+    )
+
+
+def _start_vllm_a3b():
+    """Qwen3.5-35B-A3B-FP8 MoE on port 8005 — current production path."""
+    _compose_up("docker-compose.vllm-a3b.yml")
+
+
+def _stop_vllm_a3b():
+    _compose_down("docker-compose.vllm-a3b.yml")
+
+
+def _start_vllm_27b_lora():
+    """Qwen3.5-27B-FP8 + layout LoRA on port 8004 — legacy LoRA path, kept for A/B."""
+    _compose_up("docker-compose.vllm.yml")
+
+
+def _stop_vllm_27b_lora():
+    _compose_down("docker-compose.vllm.yml")
+
+
 START_FNS = {
-    "vllm": _start_vllm_terminal,
+    "vllm-a3b": _start_vllm_a3b,
+    "vllm-27b-lora": _start_vllm_27b_lora,
+    "vllm": _start_vllm_terminal,  # legacy terminal launch — not wired into UI admin anymore
     "llamacpp": _start_llamacpp_terminal,
     "comfy-ui": start_comfyui_terminal,
     "diffusers": start_diffusers_warmup,
+}
+
+STOP_FNS = {
+    "vllm-a3b": _stop_vllm_a3b,
+    "vllm-27b-lora": _stop_vllm_27b_lora,
 }
 
 

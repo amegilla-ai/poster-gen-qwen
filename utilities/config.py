@@ -59,6 +59,49 @@ LORA_LAYOUT_PATH = os.getenv("LORA_LAYOUT_PATH", "")
 LORA_IMAGE_PROMPT_ENABLED = os.getenv("LORA_IMAGE_PROMPT_ENABLED", "true").lower() == "true"
 LORA_LAYOUT_ENABLED = os.getenv("LORA_LAYOUT_ENABLED", "true").lower() == "true"
 
+# ── Few-shot layout (retrieval-augmented, via A3B/MoE endpoint) ──
+LAYOUT_FEWSHOT_ENABLED = os.getenv("LAYOUT_FEWSHOT_ENABLED", "false").lower() == "true"
+LAYOUT_FEWSHOT_ENDPOINT = os.getenv("LAYOUT_FEWSHOT_ENDPOINT", "http://127.0.0.1:8005/v1")
+LAYOUT_FEWSHOT_MODEL = os.getenv("LAYOUT_FEWSHOT_MODEL",
+                                 "/models/Qwen3.5-35B-A3B-FP8/snapshots/0b2752837483aa34b3db6e83e151b150c0e00e49")
+LAYOUT_FEWSHOT_K = int(os.getenv("LAYOUT_FEWSHOT_K", "4") or "4")
+LAYOUT_INDEX_PATH = os.getenv("LAYOUT_INDEX_PATH",
+                              str(PROJECT_ROOT / "data" / "layout_index.jsonl"))
+LAYOUT_FEWSHOT_PROMPT = str(PROJECT_ROOT / "prompts" / "2_layout_prompt_fewshot.txt")
+# Retrieval sampling: 0.0 = deterministic top-K. >0 samples K from a larger pool
+# so different variants of the same request see different few-shot examples.
+LAYOUT_FEWSHOT_RETRIEVAL_TEMP = float(os.getenv("LAYOUT_FEWSHOT_RETRIEVAL_TEMP", "0.15") or "0.15")
+
+# ── Visual-pick layout (Plan A: structural retrieval + VLM ranks a contact sheet) ──
+LAYOUT_VISUAL_PICK_ENABLED = os.getenv("LAYOUT_VISUAL_PICK_ENABLED", "false").lower() == "true"
+LAYOUT_VISUAL_PICK_ENDPOINT = os.getenv("LAYOUT_VISUAL_PICK_ENDPOINT", LAYOUT_FEWSHOT_ENDPOINT)
+LAYOUT_VISUAL_PICK_MODEL = os.getenv("LAYOUT_VISUAL_PICK_MODEL", LAYOUT_FEWSHOT_MODEL)
+LAYOUT_VISUAL_PICK_K = int(os.getenv("LAYOUT_VISUAL_PICK_K", "4") or "4")
+LAYOUT_VISUAL_PICK_PROMPT = str(PROJECT_ROOT / "prompts" / "2_layout_prompt_visual_pick.txt")
+LAYOUT_VISUAL_PICK_DEBUG_DUMP = os.getenv("LAYOUT_VISUAL_PICK_DEBUG_DUMP", "").strip()
+# When false, skip the VLM ranking call and use retrieval order directly.
+# Saves ~5s per batch. Useful for A/B comparison of VLM-ranked vs retrieval-order.
+LAYOUT_VISUAL_PICK_USE_VLM = os.getenv("LAYOUT_VISUAL_PICK_USE_VLM", "true").lower() == "true"
+
+# ── Layout-first image generation ──
+# When true, layout pick runs BEFORE image gen in the single-variant and
+# ComfyUI per-variant paths, so downstream stages (image prompting, typography,
+# VLM) can condition on the chosen template's bboxes. Default off - existing
+# parallel path keeps working unchanged. Batch/Diffusers path already runs
+# layout first via _precompute_visual_pick regardless of this flag.
+LAYOUT_FIRST_ENABLED = os.getenv("LAYOUT_FIRST_ENABLED", "false").lower() == "true"
+
+# When true AND LAYOUT_FIRST_ENABLED AND layout has elements, submit the
+# regional ComfyUI workflow (Flux2-Klein-4B-Regional.json) with an uploaded
+# text-zone mask. The mask applies a 'calm background' sub-prompt to text
+# regions so FLUX leaves readable space where text will land. Default off
+# so the existing non-regional workflow keeps running until validated.
+COMFY_WORKFLOW_REGIONAL = os.getenv("COMFY_WORKFLOW_REGIONAL", "false").lower() == "true"
+
+# When true, use the NVFP4-quantized klein-4b UNet in the regional workflow.
+# Requires Blackwell GPU + ComfyUI with NVFP4 support.
+COMFY_USE_NVFP4 = os.getenv("COMFY_USE_NVFP4", "false").lower() == "true"
+
 # ── Image generation ──
 IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")  # "comfyui" | "diffusers"
 COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")

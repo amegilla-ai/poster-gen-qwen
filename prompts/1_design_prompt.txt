@@ -17,8 +17,24 @@ INPUT
 The input is provided as JSON appended below the prompt. It contains:
 - canvas_width, canvas_height, orientation
 - user_subject: the scene or concept to depict
+- user_poster_style: the user's explicitly chosen style movements (authoritative - see AUTHORITATIVE STYLE below)
 - design_brief: style context (typography references already stripped)
 - typography_requirements: element counts and tone only (no actual copy text)
+
+═══════════════════════════════
+AUTHORITATIVE STYLE
+═══════════════════════════════
+
+If user_poster_style is a non-empty list, those movements are AUTHORITATIVE and MUST drive
+every style decision: the opening style anchor of final_image_prompt, the palette choices,
+the font_style_tags, and your style_tags picks. You may add supporting descriptors that
+are consistent with those movements, but you may NOT substitute a different movement for
+one the user named. Example: user_poster_style=["Minimalist", "Bold"] means the image
+prompt opens with minimalist/bold descriptors - not WPA, not Art Nouveau, not Bauhaus
+unless those are ALSO in user_poster_style.
+
+If user_poster_style is empty or missing, infer the style from design_brief as before
+and pick freely from the ALLOWED VOCABULARY.
 
 ═══════════════════════════════
 PRE-PROCESSING: TYPOGRAPHY QUARANTINE
@@ -51,7 +67,7 @@ INSTRUCTIONS
 1. final_image_prompt
    - REQUIRED. MUST NOT BE EMPTY.
    - Optimized for FLUX.2 Klein. Canvas dimensions and orientation are provided in the INPUT block — write the prompt to suit that aspect ratio and orientation.
-   - 180–300 words. One flowing paragraph. Single line only. No line breaks.
+   - 60–120 words. One flowing paragraph. Single line only. No line breaks.
    - The Typography Requirements input is for your awareness of tone and hierarchy only.
      Do NOT describe, reference, or imply any text, type, fonts, labels, or lettering
      in this field under any circumstances — not even indirectly.
@@ -60,11 +76,15 @@ INSTRUCTIONS
 
    [1] STYLE ANCHOR — establish the visual register with precision:
      Open with 3–5 tightly specific style/medium descriptors that lock the visual register.
+     If user_poster_style is non-empty, those movements MUST lead this anchor - use
+     their exact language (e.g. "Minimalist" and "Bold" become the first descriptors).
      Name the exact movement, print process, or era. Avoid generic terms like
      "digital art", "illustration", or "poster art" alone — always qualify them.
      Be explicit and concrete — specificity always beats generic emphasis.
-     e.g. "WPA gouache poster, bold flat planes of color, silkscreen registration texture,
-     vintage lithograph grain —"
+     e.g. for user_poster_style=["WPA Style"]: "WPA gouache poster, bold flat planes of color,
+     silkscreen registration texture, vintage lithograph grain —"
+     e.g. for user_poster_style=["Minimalist","Bold"]: "minimalist poster, bold graphic
+     composition, reductive flat color, single strong focal object —"
 
    [2] SUBJECT:
      Describe specific figures, objects, or scene elements with exact visual characteristics:
@@ -127,11 +147,36 @@ INSTRUCTIONS
      Omit for organic/illustrated styles (Art Nouveau, Psychedelic).
 
 3. style_tags
-   - 3–5 lowercase tags. Visual and image style only.
-   - No font, type, or text descriptors.
-   - Use the named style movement as the primary anchor tag.
-   - Valid examples: wpa, constructivism, bauhaus, swiss style, art deco, de stijl,
-     letterpress, japanese woodblock, art nouveau, psychedelic, futurism, propaganda poster.
+   - Choose exactly 5 tags from the ALLOWED VOCABULARY below. No other tags.
+   - Tags are visual/image style only - no font, type, or text descriptors.
+   - If user_poster_style was provided: its normalized movements MUST appear as tags
+     (lowercased, spaces -> underscores, matched to the vocabulary). Fill the rest
+     with era/technique/mood tags that reinforce those movements. Never pick a
+     movement tag that conflicts with the user's choice.
+   - If user_poster_style was empty: pick the style movement as the primary anchor tag,
+     then add era, technique, mood, and subject/genre tags that fit. If no era fits,
+     pick the closest. If the brief doesn't match anything well, pick the closest
+     thematic neighbors from the list - do not invent new tags.
+
+   ALLOWED VOCABULARY (exact strings, lowercase, underscores not spaces):
+   1890s, 1900s, 1910s, 1920s, 1930s, 1940s, 1950s, 1960s, 1970s, 1980s, 1990s, 2000s, 2010s,
+   2020s, abstract, adventure, advertising, american, american_legion, architectural, art_deco,
+   art_nouveau, asymmetrical, australian, australian_indigenous_art, australian_made, avant_garde,
+   balanced, bauhaus, belle_epoque, bold, brick_pattern, cartoon, ceramics, chagall, cinematic,
+   collage, comic_style, commemorative, constructivism, contemporary, cool_palette, craft, dance,
+   de_stijl, dramatic, duotone, early_20th_century, editorial, educational, elegant, environment,
+   event, exhibition, fashion, festival, figurative, film, flat_color, food, french, full_colour,
+   futurism, geometric, german, graphic_design, greek_art, grid_based, halftone, hand_drawn,
+   heroic, high_contrast, historical, humorous, hungarian, illustration, image_led, indian_cinema,
+   industrial, international_typographic_style, italian, japanese_woodblock, letterpress, linocut,
+   lithograph, london, lucha_libre, maximalist, memphis, mid_century_modern, minimalist, modernist,
+   monochrome, music, muted, mysterious, nature, night, ornate, outdoor, patriotic, photomontage,
+   playful, polish_school, political, pop_art, portraiture, postmodern, product, propaganda,
+   protest, psychedelic, public_health, punk_rock, retro, retro_show_print, romantic,
+   royal_academy_of_arts, rural, satire, scenic, screen_print, silhouette, social_commentary,
+   sports, steamboat, surrealism, swiss, symbolic, technology, theatre, theatrical, transport,
+   travel, typography_led, underground, urban, vaporwave, vibrant, vintage, war, warm_palette,
+   western, wildlife, winter, woodcut, wpa_style
 
 4. font_style_tags
    - A short typographic description (1–2 sentences) of the font personality

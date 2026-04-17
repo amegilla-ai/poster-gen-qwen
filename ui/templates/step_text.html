@@ -21,8 +21,9 @@
       <div class="card">
 
         <div class="field-label">Headline <span class="field-required">*required</span></div>
-        <input type="text" name="headline" maxlength="60" value="{{ headline or '' }}"
-          placeholder="e.g. The Coastal Trio" oninput="updatePreview()">
+        <textarea name="headline" rows="2" maxlength="60"
+          placeholder="e.g. The Coastal Trio (press Enter for a new line)"
+          oninput="updatePreview()">{{ headline or '' }}</textarea>
         <div class="char-count">{{ (headline or '')|length }} / 60</div>
 
         <div class="field-label">Subheading</div>
@@ -55,7 +56,7 @@
     <div style="display:flex; flex-direction:column; gap:1rem;">
       <div class="card dark">
         <div class="field-label">Text preview</div>
-        <div id="prev-headline" style="font-family:'Fraunces',serif; font-size:1.1rem; font-weight:700; line-height:1.2; margin-bottom:0.3rem;">
+        <div id="prev-headline" style="font-family:'Fraunces',serif; font-size:1.1rem; font-weight:700; line-height:1.2; margin-bottom:0.3rem; white-space:pre-line;">
           {{ headline or 'Your headline' }}
         </div>
         <div id="prev-subheading" style="font-size:0.72rem; margin-bottom:0.5rem; opacity:0.75;">

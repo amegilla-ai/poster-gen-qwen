@@ -1,6 +1,0 @@
-[11:28:33] Pipeline 90119a0d started
-[11:28:33] Stage 1: Design — generating image prompt & palette
-[11:28:33] Stage 1 done — style: bauhaus, 1960s, lithograph, bold, advertising
-[11:28:33] Stage 2+3: Image generation & layout (parallel)
-[11:29:29] Stage 2+3 done — 4 elements laid out
-[11:29:29] Stage 5: Typography — selecting fonts

@@ -23,14 +23,23 @@
   {% endfor %}
 </div>
 {% elif num_variants > 1 %}
-<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:1rem; margin-bottom:1.5rem;">
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:1rem; margin-bottom:1.5rem;">
   {% for i in range(num_variants) %}
   <div style="border:1.5px solid var(--rule); border-radius:4px; overflow:hidden;">
+    <div style="padding:0.5rem 0.75rem; border-bottom:1.5px solid var(--rule); font-size:0.75rem; font-weight:600; letter-spacing:0.04em;">
+      Variant {{ i + 1 }}
+    </div>
     <div style="aspect-ratio:{{ ar }}; background:#f5f5f5; display:flex; align-items:center; justify-content:center;">
       <img src="/posters/{{ poster_id }}_v{{ i }}.png" style="width:100%;height:100%;object-fit:contain;" alt="Variant {{ i + 1 }}">
     </div>
-    <div style="display:flex; border-top:1.5px solid var(--rule);">
-      <a href="/download/{{ poster_id }}/{{ i }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; font-size:0.65rem;">⬇ Variant {{ i + 1 }}</a>
+    <div style="padding:0.5rem; border-top:1.5px solid var(--rule); display:flex; flex-direction:column; gap:0.4rem;">
+      <a href="/download/{{ poster_id }}/{{ i }}" class="btn secondary full" style="font-size:0.72rem;">
+        ⬇ Download PNG (flattened image)
+      </a>
+      <a href="/svg/{{ poster_id }}/{{ i }}" class="btn primary full" style="font-size:0.72rem;">
+        ✎ Download SVG (edit in Inkscape)
+      </a>
+      {{ rating_widgets[i] | safe }}
     </div>
   </div>
   {% endfor %}
@@ -43,7 +52,8 @@
         <img src="/posters/{{ poster_id }}.png" style="width:100%;height:100%;object-fit:contain;" alt="Generated poster">
       </div>
       <div style="display:flex; border-top:1.5px solid var(--rule);">
-        <a href="/download/{{ poster_id }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; border-right:1px solid var(--rule); font-size:0.65rem;">⬇ Download PNG</a>
+        <a href="/download/{{ poster_id }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; border-right:1px solid var(--rule); font-size:0.65rem;">⬇ PNG</a>
+        <a href="/svg/{{ poster_id }}" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; border-right:1px solid var(--rule); font-size:0.65rem;">✎ SVG</a>
         <a href="/" class="btn ghost" style="flex:1; text-align:center; border:none; border-radius:0; font-size:0.65rem;">+ New</a>
       </div>
     </div>
@@ -57,33 +67,28 @@
         <a href="/" class="btn secondary full">+ Start new poster</a>
       </div>
     </div>
+    <div class="card">
+      <div class="field-label">Rate this poster</div>
+      {{ rating_widgets["single"] | safe }}
+    </div>
   </div>
 </div>
 {% endif %}
 
 <form method="post" action="/regenerate" style="margin-bottom:1rem;">
   <input type="hidden" name="poster_json_str" value="{{ poster_json | e }}">
+  <input type="hidden" name="pipeline_type" value="standard">
+  <input type="hidden" name="refine_iterations" value="0">
   <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
     <a href="/" class="btn secondary">+ Start new poster</a>
-    <select name="pipeline_type" style="font-size:0.65rem;">
-      <option value="standard">Standard</option>
-      <option value="postrender">Post-Render ⭐</option>
-      <option value="compare">Compare: LoRA vs Base</option>
-    </select>
     <select name="num_variants" style="font-size:0.65rem;">
       <option value="1">1 variant</option>
       <option value="2">2 variants</option>
-      <option value="3">3 variants</option>
+      <option value="3" selected>3 variants</option>
       <option value="4">4 variants</option>
-      <option value="5" selected>5 variants</option>
+      <option value="5">5 variants</option>
     </select>
-    <select name="refine_iterations" style="font-size:0.65rem;">
-      <option value="0">0 refine</option>
-      <option value="1" selected>1 refine</option>
-      <option value="2">2 refine</option>
-      <option value="3">3 refine</option>
-    </select>
-    <button type="submit" class="btn primary">↻ Regenerate</button>
+    <button type="submit" class="btn primary">↻ Regenerate with new variants</button>
   </div>
 </form>
 

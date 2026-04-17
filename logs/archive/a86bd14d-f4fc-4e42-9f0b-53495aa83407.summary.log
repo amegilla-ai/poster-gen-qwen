@@ -1,8 +1,0 @@
-[10:58:35] Pipeline a86bd14d started
-[10:58:35] Batch: 3 variants
-[10:59:16] Variant 0: diffusion start — 0 MB allocated
-[11:03:16] Variant 0: diffusion 239.7s, layout 239.7s — 33116 MB allocated
-[11:03:16] Variant 1: diffusion start — 33116 MB allocated
-[11:04:18] Variant 1: diffusion 61.8s, layout 61.8s — 33116 MB allocated
-[11:04:18] Variant 2: diffusion start — 33116 MB allocated
-[11:05:20] Variant 2: diffusion 62.0s, layout 62.0s — 33116 MB allocated

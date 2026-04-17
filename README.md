@@ -6,6 +6,8 @@ A FastAPI + HTMX web app for generating designed posters using a multi-stage AI 
 
 ### Pipeline stages
 
+Default flow with `LAYOUT_FIRST_ENABLED=true`:
+
 ```
 User input
     ↓
@@ -13,18 +15,63 @@ User input
     ↓
 1. Design (LoRA 1)           — image prompt, palette, style tags
     ↓
-2. Image gen ║ Layout        — FLUX.2 Klein (ComfyUI/diffusers) in parallel with LoRA 2
+2. Layout                    — visual-pick by default; falls back to LLM generation (few-shot or plain) if retrieval returns nothing
     ↓
-3. VLM analysis              — reviews actual background image; adjusts color, bbox, and effects per element
+3. Image gen                 — FLUX.2 Klein (ComfyUI/diffusers); prompt conditioned on layout
+    ↓                          (text-zone directive or regional mask keeps background calm where text lands)
+4. VLM analysis              — reviews actual background image; adjusts color, bbox, and effects per element
     ↓
-4. Typography (LoRA 3)       — font family, weight, style selection from library
+5. Typography               — font family, weight, style selection from library (plain LLM, no LoRA)
     ↓
-5. Render (Cairo/Pango)      — composites text layer onto background
+6. Render (Cairo/Pango)      — composites text layer onto background
     ↓
 Output PNG
 ```
 
+With `LAYOUT_FIRST_ENABLED=false`: image gen and layout run in **parallel** (stage 2 ∥ stage 3). Faster but the image is generated without knowledge of where text will land. Kept as a fallback; layout-first is the default because it unlocks layout-aware image prompting.
+
 Optional **post-render pipeline** adds a second VLM review loop after the initial render.
+
+### Layout path: visual-pick (template retrieval + VLM ranking)
+
+Default layout strategy. Instead of generating a layout from scratch via LoRA 2, the pipeline retrieves real poster templates from a 1038-row index built from the training corpus and the VLM ranks them for the contact sheet.
+
+```
+target elements (role, chars, lines, words)
+      ↓
+[Stage 1] pre-filter: element_count >= target, role composition covers target
+      ↓
+[Stage 2] capacity assignment: each target element must map to a template slot
+          whose chars/lines can host it (greedy bipartite, 3-pass cascade:
+          strict → +15% chars/+1 line → +30% chars/+2 lines → bbox fallback)
+      ↓
+[Stage 3] style-tag cascade: prefer templates sharing the most style tags
+          (walks threshold down to 0 so mismatched tags don't starve retrieval)
+      ↓
+[Stage 4] rank by (shared_tags, fit_score, style_overlap)
+      ↓
+[Stage 5] archetype-diverse pick: walk ranked list, skip duplicate bbox
+          archetypes until k candidates
+      ↓
+k candidates → contact sheet → A3B multimodal VLM ranks → variant N uses rank N
+```
+
+Each picked template passes its `bbox`, alignment, rotation, and layout type through unchanged. Target element text metrics are injected into the assigned template slot so downstream stages see the right content. Full spec in `docs/template-selection.md`.
+
+**Why not LLM layout generation anymore?** Successive LoRA fine-tunes produced too-safe layouts and slot resizing either collided adjacent slots or shrank text below legibility. Using curated templates verbatim keeps layouts in the design space of real posters. The LLM path remains available as a fallback (set `LAYOUT_VISUAL_PICK_ENABLED=false` in `.env`) and LoRA 2 will be revisited once MoE fine-tuning is proven.
+
+**Logs**: every `select()` call appends to `logs/template_selections.jsonl`; when the strict cascade misses, `logs/template_selection_exceptions.jsonl` captures the target shape plus per-role corpus nearest-maxima, so gaps in the template corpus surface over time.
+
+**Ratings sidecar**: `data/template_ratings.jsonl` can mark templates `rejected` (excluded from retrieval) or `preferred` (loaded but not yet used as a ranking boost).
+
+### Layout path: LLM generation (fallback)
+
+Kept as a fallback when visual-pick has no candidates. Two sub-paths:
+
+- **Few-shot** (`LAYOUT_FEWSHOT_ENABLED=true`) — `FewShotLayoutPredictor` retrieves K similar training examples from the same index and asks the base LLM to emit a new layout.
+- **Plain LLM** — `LayoutPredictor` asks the model to emit a layout with no retrieval context. Uses the `layout` LoRA adapter when `LORA_LAYOUT_ENABLED=true`.
+
+See `docs/lora-training-and-serving.md` for LoRA 2 training and serving details.
 
 ### Models
 
@@ -32,7 +79,8 @@ Optional **post-render pipeline** adds a second VLM review loop after the initia
 |---|---|---|
 | LLM + VLM | `Qwen3.5-35B-A3B-FP8` | vLLM via `hellohal2064/vllm-qwen3.5-gb10`; handles all JSON stages and VLM vision calls |
 | LoRA 1 - Design | `image-prompt` adapter | Image prompt + palette generation; trained with `~/qwen-train` |
-| LoRA 2 - Layout | `layout` adapter | Bbox, layout, alignment, rotation; trained with `~/qwen-train` |
+| Layout retrieval | template index (`data/layout_index.jsonl`, 1038 rows) | Default. Structural retrieval + multimodal VLM ranking; see `docs/template-selection.md` |
+| LoRA 2 - Layout | `layout` adapter | Fallback path. Bbox/layout/alignment/rotation; pending MoE-training decision |
 | Image gen | FLUX.2 Klein | `black-forest-labs/FLUX.2-klein-9B` via ComfyUI or diffusers |
 
 ### Multi-variant batch
@@ -49,7 +97,9 @@ Sequential image gen was chosen over batched forward pass to avoid OOM on 128GB 
 ### Requirements
 
 - Python 3.12+
-- llama-server (`llama.cpp`) serving `Qwen3.5-35B-A3B` GGUF with `--mmproj` and LoRA adapters — see **Starting services** below
+- LLM backend (one of):
+  - vLLM via docker (default) — `hellohal2064/vllm-qwen3.5-gb10` serving `Qwen3.5-35B-A3B-FP8`
+  - llama-server (`llama.cpp`) serving `Qwen3.5-35B-A3B` GGUF with `--mmproj` and LoRA adapters
 - FLUX.2 Klein 9B via ComfyUI or: `huggingface-cli download black-forest-labs/FLUX.2-klein-9B`
 - Cairo + Pango for rendering
 - `fonts/fonts.conf` must exist (points fontconfig at `fonts/font_dir`)
@@ -101,8 +151,8 @@ LORA_LAYOUT=layout
 # LoRA adapter paths on host (mounted into container, trained with ~/qwen-train)
 LORA_IMAGE_PROMPT_PATH=/home/haidij/qwen-train/outputs/lora1_design
 LORA_LAYOUT_PATH=/home/haidij/qwen-train/outputs/lora2_layout
-LORA_IMAGE_PROMPT_ENABLED=true
-LORA_LAYOUT_ENABLED=true
+LORA_IMAGE_PROMPT_ENABLED=false          # design stage uses base A3B since the 9B-LoRA path moved off this deployment
+LORA_LAYOUT_ENABLED=true                 # only consulted when layout fallback is used
 
 # Image backend
 IMAGE_BACKEND=comfyui
@@ -110,6 +160,11 @@ COMFYUI_URL=http://127.0.0.1:8188
 
 # Pipeline feature flags
 ENABLE_VLM=true                          # set false to skip VLM analysis stage (faster, no color/bbox correction)
+LAYOUT_FIRST_ENABLED=true                # layout before image gen (default); false runs them in parallel
+LAYOUT_VISUAL_PICK_ENABLED=true          # default layout path; false falls through to LLM generation
+LAYOUT_VISUAL_PICK_USE_VLM=true          # false skips the multimodal ranking call (~5s faster, uses retrieval order)
+LAYOUT_FEWSHOT_ENABLED=false             # fallback sub-path: retrieves K examples for the LLM to learn from
+COMFY_WORKFLOW_REGIONAL=false            # true routes image gen through the regional workflow with a text-zone mask
 
 # Token limits
 TYPOGRAPHY_MAX_TOKENS=2000
@@ -149,7 +204,11 @@ generation/
   pipeline_postrender.py         Post-render VLM refinement pipeline
   background_generation.py       ComfyUI backend + factory
   background_generation_diffusers.py  Diffusers backend (FLUX.2 Klein)
-  design_layout_predictor.py     LoRA 1 + LoRA 2 predictors
+  design_layout_predictor.py     Design + fallback layout LLM predictors
+  visual_pick_layout_predictor.py Default layout path: retrieval + VLM ranking
+  layout_visual_retrieval.py     Template selection engine (see docs/template-selection.md)
+  fewshot_layout_predictor.py    Fallback layout path: retrieval + generative LLM
+  layout_thumbnail.py            Renders contact sheet for visual-pick VLM
   poster_composition.py          Background + text layer compositor
 
 rendering/
@@ -162,7 +221,9 @@ fonts/
 prompts/
   0_vibe_prompt.txt              Vibe mode — copy + visual direction from one sentence
   1_design_prompt.txt            LoRA 1 — image prompt + palette
-  2_layout_prompt.txt            LoRA 2 — bbox + structure
+  2_layout_prompt.txt            LoRA 2 fallback — bbox + structure (LLM generation)
+  2_layout_prompt_fewshot.txt    Fewshot fallback — layout generation with retrieved examples
+  2_layout_prompt_visual_pick.txt Visual-pick — system prompt for the VLM ranking call
   3_fonts_prompt.txt             Typography selection
   4_vlm_analysis_prompt.txt      VLM — color + bbox nudge from background image
   5_postrender_vlm_prompt.txt    Post-render VLM review (base model)

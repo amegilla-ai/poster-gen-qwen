@@ -352,6 +352,10 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
         layout.set_text(text, -1)
         tw, th = layout.get_pixel_size()
 
+    record = params.get("_record_fitted_size")
+    if record:
+        record(font_size)
+
     # Vertically centre within bbox
     text_y = y + (h - th) / 2
 
@@ -405,6 +409,10 @@ def _draw_native_vertical(cr, text, font_entry, x, y, w, h, params):
 
     font_size = max(1, int(h * font_size_ratio))
     layout = _make_pango_layout(cr, font_entry, font_size, requested_style)
+
+    record = params.get("_record_fitted_size")
+    if record:
+        record(font_size)
 
     # Measure all chars
     char_sizes = []
@@ -661,6 +669,10 @@ def render_poster_cairo(
                 font_size_ratio = element.get("font_size_ratio", 0.8)
                 intended_lines = element.get("lines", max(text.count("\n") + 1, 1))
                 approx_font_size = max(1, int((box_h / intended_lines) * font_size_ratio))
+                element["resolved_font_size_px"] = approx_font_size
+                element["resolved_font_family"] = font_entry.family
+                element["resolved_font_style"] = font_entry.style
+                element["resolved_font_path"] = str(font_entry.path)
 
                 _log(
                     f"Render element {element.get('order', '?')} ({element.get('role', '?')}): "
@@ -698,6 +710,9 @@ def render_poster_cairo(
                     "alignment":           element.get("alignment", "center"),
                     "effects":             {k: v for k, v in (element.get("effects") if isinstance(element.get("effects"), dict) else {}).items() if isinstance(v, dict)},
                     "style":               requested_style,
+                    # Callback the draw funcs use to record their final fitted
+                    # font size, so the sidecar can emit accurate SVG sizing.
+                    "_record_fitted_size":  lambda px, el=element: el.__setitem__("resolved_font_size_px", int(px)),
                 }
 
                 if "curve_strength" in element:

@@ -215,11 +215,21 @@ async def regenerate(request: Request, background_tasks: BackgroundTasks,
 async def job_status(request: Request, poster_id: str):
     job = JOBS.get(poster_id, {})
     if job.get("status") == "complete":
+        ratings = load_poster_ratings(poster_id)
+        num_v = job.get("num_variants", 1)
+        widgets = {}
+        if num_v > 1:
+            for i in range(num_v):
+                widgets[i] = render_rating_widget(poster_id, i, current=ratings.get(i))
+        else:
+            widgets["single"] = render_rating_widget(poster_id, "single",
+                                                    current=ratings.get("single"))
         return templates.TemplateResponse("results.html", {
             "request": request, "poster_id": poster_id,
-            "result": job.get("result"), "num_variants": job.get("num_variants", 1),
+            "result": job.get("result"), "num_variants": num_v,
             "pipeline_type": job.get("pipeline_type", "standard"),
             "poster_json": json.dumps(job.get("poster_json", {}), indent=2),
+            "rating_widgets": widgets,
         })
     return templates.TemplateResponse("status_fragment.html", {
         "request": request,
@@ -246,6 +256,185 @@ async def download_variant(poster_id: str, variant: int):
     return {"error": "Variant not found"}
 
 
+@app.get("/svg/{poster_id}/{variant}")
+async def svg_variant(poster_id: str, variant: int):
+    sidecar = root_path / "posters" / f"{poster_id}_v{variant}.json"
+    if not sidecar.exists():
+        return {"error": f"Sidecar not found: {sidecar.name}"}
+    from tools.render_svg import render_svg
+    svg_path = await asyncio.to_thread(render_svg, sidecar, True)
+    return FileResponse(path=svg_path, filename=f"poster_{poster_id}_v{variant}.svg",
+                        media_type="image/svg+xml")
+
+
+@app.get("/svg/{poster_id}")
+async def svg_single(poster_id: str):
+    sidecar = root_path / "posters" / f"{poster_id}.json"
+    if not sidecar.exists():
+        return {"error": f"Sidecar not found: {sidecar.name}"}
+    from tools.render_svg import render_svg
+    svg_path = await asyncio.to_thread(render_svg, sidecar, True)
+    return FileResponse(path=svg_path, filename=f"poster_{poster_id}.svg",
+                        media_type="image/svg+xml")
+
+
+RATINGS = ("preferred", "loved", "rejected")
+RATING_LABELS = {"preferred": "Good", "loved": "Great", "rejected": "Bad"}
+RATING_ICONS = {"preferred": "👍", "loved": "💖", "rejected": "👎"}
+
+
+def _update_template_rating(template_id: str, rating: str) -> None:
+    """Upsert the template's aggregate rating in data/template_ratings.jsonl.
+    Stores `loved` / `preferred` / `rejected` verbatim; retrieval treats both
+    `loved` and `preferred` as non-excluded (ranking boost uses the distinction
+    when it's wired up)."""
+    if rating not in RATINGS:
+        return
+    path = root_path / "data" / "template_ratings.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            tid = d.get("id")
+            r = d.get("rating")
+            if tid and r in RATINGS:
+                existing[tid] = r
+    existing[template_id] = rating
+    with path.open("w") as f:
+        for tid in sorted(existing):
+            f.write(json.dumps({"id": tid, "rating": existing[tid]}) + "\n")
+
+
+def _poster_ratings_path() -> Path:
+    return root_path / "logs" / "poster_ratings.jsonl"
+
+
+def _log_poster_rating(poster_id: str, variant, template_id, rating: str) -> None:
+    """Append a full poster-level rating event to logs/poster_ratings.jsonl.
+    Each variant keeps its own record so re-rating overwrites only that variant."""
+    log_path = _poster_ratings_path()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a") as f:
+        f.write(json.dumps({
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "poster_id": poster_id,
+            "variant": variant,
+            "template_id": template_id,
+            "rating": rating,
+        }) + "\n")
+
+
+def load_poster_ratings(poster_id: str) -> dict:
+    """Return {variant_key: rating} for the given poster. variant_key is the
+    integer variant index, or the string 'single' for non-batch runs. Uses
+    the LATEST event per (poster, variant)."""
+    out: dict = {}
+    path = _poster_ratings_path()
+    if not path.exists():
+        return out
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("poster_id") != poster_id:
+            continue
+        r = d.get("rating")
+        if r not in RATINGS:
+            continue
+        v = d.get("variant")
+        key = "single" if v is None else v
+        out[key] = r
+    return out
+
+
+def render_rating_widget(poster_id: str, variant_key, current: str = None) -> str:
+    """Render the rating-buttons + status-line HTML used by both the initial
+    page render and the POST response. `variant_key` is an int or 'single'."""
+    container_id = f"rate-wrap-{variant_key}"
+    btns = []
+    for r in ("loved", "preferred", "rejected"):
+        selected = (current == r)
+        bg = {
+            "loved": "#ff2e7a",
+            "preferred": "#2e8b57",
+            "rejected": "#a83232",
+        }[r] if selected else "transparent"
+        fg = "#fff" if selected else "inherit"
+        border = f"1.5px solid {bg if selected else 'var(--rule)'}"
+        btns.append(
+            f'<button type="button" class="btn" '
+            f'style="flex:1; font-size:0.72rem; background:{bg}; color:{fg}; border:{border};" '
+            f'hx-post="/rate/{poster_id}/{variant_key}/{r}" '
+            f'hx-target="#{container_id}" hx-swap="outerHTML" '
+            f'hx-trigger="click consume">'
+            f'{RATING_ICONS[r]} {RATING_LABELS[r]}</button>'
+        )
+    status = ""
+    if current:
+        status = (f'<div style="font-size:0.65rem; color:var(--muted); margin-top:0.3rem;">'
+                  f'Rated as <strong>{RATING_LABELS[current]}</strong> &middot; '
+                  f'template-level stored in data/template_ratings.jsonl</div>')
+    return (
+        f'<div id="{container_id}">'
+        f'<div style="display:flex; gap:0.3rem; align-items:center; margin-top:0.2rem;">'
+        f'{"".join(btns)}</div>{status}</div>'
+    )
+
+
+@app.post("/rate/{poster_id}/{variant}/{rating}")
+async def rate_variant(poster_id: str, variant: str, rating: str):
+    """Rate a generated poster variant. Rating flows both to the template
+    aggregate (data/template_ratings.jsonl) and the per-variant log
+    (logs/poster_ratings.jsonl). Variant is an integer index or 'single'."""
+    if rating not in RATINGS:
+        return HTMLResponse(f"Invalid rating: {rating}", status_code=400)
+
+    if variant == "single":
+        sidecar = root_path / "posters" / f"{poster_id}.json"
+        variant_val = None
+        variant_key = "single"
+    else:
+        try:
+            variant_val = int(variant)
+        except ValueError:
+            return HTMLResponse("Invalid variant", status_code=400)
+        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
+        variant_key = variant_val
+
+    if not sidecar.exists():
+        return HTMLResponse(f"Sidecar not found: {sidecar.name}", status_code=404)
+
+    data = json.loads(sidecar.read_text())
+    template_id = data.get("template_id")
+    if not template_id:
+        return HTMLResponse("No template_id recorded for this variant", status_code=400)
+
+    _update_template_rating(template_id, rating)
+    _log_poster_rating(poster_id, variant_val, template_id, rating)
+
+    return HTMLResponse(render_rating_widget(poster_id, variant_key, current=rating))
+
+
+# Pipeline options — UI currently only exposes "standard" (visual-pick multi-variant with
+# sidecar + SVG export). The other branches below are retained for developer/debug use
+# but are not offered in the UI forms as of 2026-04-16:
+#   - "postrender": pipeline_postrender.py — has VLM refinement loop; superseded by the
+#     SVG + Inkscape workflow. Does NOT write sidecars, so the SVG button will 404.
+#   - "compare": runs LoRA + base model side-by-side. LoRA path is stale (see
+#     memory/project_lora_training_status.md). Kept for future A/B work if LoRA returns.
+# To re-enable either, add the corresponding <option> back to step_review.html,
+# upload_json.html, and results.html regenerate form.
 async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, num_variants: int, refine_iterations: int = 1):
     JOBS[poster_id]["status"] = "running"
     add_log(f"Job {poster_id[:8]} started")
@@ -369,7 +558,11 @@ async def model_action(request: Request, model_id: str, action: str):
                 model["status"] = "starting"
                 add_log(f"Starting {model['name']} on port {model['port']}")
         elif action == "stop":
-            if model_id == "diffusers":
+            from utilities.start_models import STOP_FNS
+            stop_fn = STOP_FNS.get(model_id)
+            if stop_fn:
+                stop_fn()
+            elif model_id == "diffusers":
                 from generation.background_generation_diffusers import unload_pipeline
                 unload_pipeline()
             elif model["port"]:

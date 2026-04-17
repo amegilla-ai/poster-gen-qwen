@@ -1,0 +1,182 @@
+# Style tag vocabulary for template retrieval.
+# Used by tools/retag_posters.py (VLM pass) and by the design-stage prompt.
+# Format: one tag per line, lowercase, underscores not spaces. Comments start with #.
+#
+# Four intent groups (kept flat - VLM picks any combination):
+#   - movements: named style schools a user might pick in the UI or name in a brief
+#   - era: period tags (decades + named periods)
+#   - genre: what the poster is for / subject category
+#   - descriptors: visual/compositional/palette language
+#
+# Every tag in the UI's STYLES list (ui/config.py) MUST appear here so user
+# selections map 1:1 into retrieval.
+#
+# VLM re-tagging adds ONE freeform tag per poster (not in this list) when
+# nothing here covers a real feature. Those are logged to
+# logs/freeform_tags.jsonl and reviewed before the next vocab refresh.
+
+# --- movements ---
+art_deco
+art_nouveau
+avant_garde
+bauhaus
+belle_epoque
+chagall
+comic_style
+constructivism
+de_stijl
+futurism
+international_typographic_style
+letterpress
+lucha_libre
+memphis
+mid_century_modern
+modernist
+polish_school
+pop_art
+postmodern
+psychedelic
+surrealism
+swiss
+vaporwave
+wpa_style
+
+# --- era ---
+1890s
+1900s
+1910s
+1920s
+1930s
+1940s
+1950s
+1960s
+1970s
+1980s
+1990s
+2000s
+2010s
+2020s
+early_20th_century
+contemporary
+historical
+retro
+vintage
+
+# --- genre ---
+advertising
+adventure
+american_legion
+ceramics
+commemorative
+craft
+dance
+editorial
+educational
+environment
+event
+exhibition
+fashion
+festival
+film
+food
+graphic_design
+indian_cinema
+industrial
+music
+nature
+outdoor
+political
+portrait
+product
+propaganda
+protest
+public_health
+punk_rock
+royal_academy_of_arts
+rural
+social_commentary
+sports
+steamboat
+technology
+theatre
+transport
+travel
+urban
+war
+wildlife
+winter
+
+# --- nationality / regional ---
+american
+australian
+australian_indigenous_art
+australian_made
+french
+german
+greek_art
+hungarian
+italian
+japanese_woodblock
+london
+patriotic
+western
+
+# --- descriptors: composition / layout ---
+abstract
+architectural
+asymmetrical
+balanced
+figurative
+geometric
+graphic_design
+grid_based
+illustration
+image_led
+maximalist
+minimalist
+ornate
+portraiture
+silhouette
+symbolic
+typography_led
+
+# --- descriptors: palette / tone ---
+bold
+cool_palette
+dramatic
+duotone
+elegant
+flat_color
+full_colour
+halftone
+high_contrast
+monochrome
+muted
+night
+romantic
+vibrant
+warm_palette
+
+# --- descriptors: mood / register ---
+cinematic
+comic_style
+heroic
+humorous
+mysterious
+playful
+satire
+theatrical
+
+# --- descriptors: technique / medium ---
+brick_pattern
+cartoon
+collage
+hand_drawn
+linocut
+lithograph
+photomontage
+retro_show_print
+screen_print
+scenic
+underground
+woodcut

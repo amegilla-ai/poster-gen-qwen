@@ -14,8 +14,14 @@ class BackgroundGenerator:
         self.workflow_path = workflow_path
         self.execution_id = None
     
-    def submit_job(self, description, width=608, height=864, workflow_path=None, negative_prompt=None):
-        """Submit a job to ComfyUI with the given description and dimensions"""
+    def submit_job(self, description, width=608, height=864, workflow_path=None,
+                   negative_prompt=None, mask_bytes=None):
+        """Submit a job to ComfyUI with the given description and dimensions.
+
+        If ``mask_bytes`` is provided, it's uploaded to ComfyUI and patched
+        into the workflow's LoadImage node (id '100'), used by the regional
+        workflow variant to mask a calm-background sub-prompt.
+        """
         # Use the provided workflow path or default
         workflow_to_use = workflow_path if workflow_path else self.workflow_path
 
@@ -32,6 +38,9 @@ class BackgroundGenerator:
             steps=5,
             negative_prompt=negative_prompt,
         )
+
+        if mask_bytes is not None:
+            local_gen.set_mask(mask_bytes)
 
         # Submit to ComfyUI
         result = local_gen.send_to_comfyui()

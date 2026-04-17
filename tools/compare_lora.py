@@ -1,16 +1,31 @@
-"""Compare layout LoRA vs base model output using real pipeline input format."""
+"""Compare LoRA vs base model output using real pipeline input format.
+
+Usage:
+    python3 compare_lora.py [N] [temperature] [--stage design|layout]
+
+    --stage design   Compare lora1 (image-prompt) on design stage (default)
+    --stage layout   Compare lora2 (layout) on layout stage
+"""
 import json
 import sys
 import urllib.request
 from pathlib import Path
 
 ENDPOINT = "http://localhost:8004/v1/chat/completions"
-BASE_MODEL = "/models/Qwen3.5-35B-A3B-FP8/snapshots/0b2752837483aa34b3db6e83e151b150c0e00e49"
-LORA_MODEL = "layout"
+BASE_MODEL = "/models/Qwen3.5-9B/snapshots/c202236235762e1c871ad0ccb60c8ee5ba337b9a"
 
-SYSTEM = (Path(__file__).parent.parent / "prompts" / "2_layout_prompt.txt").read_text()
+PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
 
-INPUT = {
+DESIGN_INPUT = {
+    "canvas_width": 1000,
+    "canvas_height": 1500,
+    "orientation": "portrait",
+    "user_subject": "A bold geometric bauhaus-style poster for a modern art exhibition",
+    "design_brief": "Bauhaus geometric modernism. Strong primary colours, grid-based composition, sans-serif typography.",
+    "typography_requirements": "4 elements: headline (2 words), subheading (4 words), body (12 words), tagline (3 words). Tone: authoritative, minimal.",
+}
+
+LAYOUT_INPUT = {
     "canvas": {"width": 1000, "height": 1500},
     "design": {
         "style_tags": ["bauhaus", "geometric", "modern"],
@@ -35,8 +50,24 @@ INPUT = {
     ],
 }
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 3
-TEMP = float(sys.argv[2]) if len(sys.argv) > 2 else 0.7
+args = sys.argv[1:]
+stage = "design"
+if "--stage" in args:
+    idx = args.index("--stage")
+    stage = args[idx + 1]
+    args = args[:idx] + args[idx + 2:]
+
+N = int(args[0]) if len(args) > 0 else 3
+TEMP = float(args[1]) if len(args) > 1 else 0.7
+
+if stage == "design":
+    LORA_MODEL = "image-prompt"
+    SYSTEM = (PROMPTS_DIR / "1_design_prompt.txt").read_text()
+    INPUT = DESIGN_INPUT
+else:
+    LORA_MODEL = "layout"
+    SYSTEM = (PROMPTS_DIR / "2_layout_prompt.txt").read_text()
+    INPUT = LAYOUT_INPUT
 
 
 def call(model, temperature=TEMP):
@@ -55,21 +86,23 @@ def call(model, temperature=TEMP):
         return json.loads(r.read())["choices"][0]["message"]["content"]
 
 
-def extract_bboxes(text):
+def summarise(text, stage):
     try:
         data = json.loads(text)
-        return [(e["order"], e["bbox"]) for e in data["elements"]]
+        if stage == "design":
+            prompt = data.get("image_prompt", data.get("final_image_prompt", ""))
+            tags = data.get("style_tags", [])
+            return f"tags={tags} | prompt={prompt[:100]}"
+        else:
+            return str([(e["order"], e["bbox"]) for e in data["elements"]])
     except Exception:
-        return None
+        return text[:120]
 
 
-print(f"Comparing {N} samples at temperature={TEMP}\n")
-print(f"{'Run':<5} {'Model':<15} {'Bboxes'}")
-print("-" * 70)
-
+print(f"Stage: {stage} | LoRA: {LORA_MODEL} | N={N} | temp={TEMP}\n")
 for i in range(N):
     for label, model in [("lora", LORA_MODEL), ("base", BASE_MODEL)]:
         out = call(model)
-        bboxes = extract_bboxes(out)
-        bbox_str = str(bboxes) if bboxes else out[:80]
-        print(f"{i:<5} {label:<15} {bbox_str}")
+        print(f"--- Run {i} | {label} ---")
+        print(out)
+        print()

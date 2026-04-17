@@ -111,6 +111,25 @@ class FluxSchnellImageGen:
             if '9' in self.workflow:
                 self.workflow['9']['inputs']['filename_prefix'] = "poster_gen"
         
+    def set_mask(self, mask_bytes: bytes, filename: str = "text_zone_mask.png"):
+        """Upload a mask PNG to ComfyUI and patch the regional workflow's
+        LoadImage node (id '100') to reference it.
+
+        No-op if the current workflow has no node '100' (non-regional workflow).
+        """
+        if "100" not in self.workflow:
+            return
+        import requests as _requests
+        files = {"image": (filename, mask_bytes, "image/png")}
+        data = {"overwrite": "true"}
+        resp = _requests.post(
+            f"{self.comfyui_url}/upload/image", files=files, data=data, timeout=30
+        )
+        resp.raise_for_status()
+        uploaded = resp.json()
+        uploaded_name = uploaded.get("name", filename)
+        self.workflow["100"]["inputs"]["image"] = uploaded_name
+
     def send_to_comfyui(self):
         """Send workflow to ComfyUI with error handling and retry logic"""
         url = f'{self.comfyui_url}/prompt'

@@ -13,7 +13,8 @@ from utilities.config import (
     LORA_IMAGE_PROMPT_ENABLED, LORA_LAYOUT_ENABLED,
     COMFYUI_URL, PROMPTS_DIR, FONTS_DIR,
     DESIGN_TEMPERATURE, TYPOGRAPHY_TEMPERATURE, TYPOGRAPHY_MAX_TOKENS,
-    PARALLEL_IMAGE_LAYOUT, ENABLE_VLM,
+    PARALLEL_IMAGE_LAYOUT, ENABLE_VLM, LAYOUT_FIRST_ENABLED,
+    COMFY_WORKFLOW_REGIONAL, COMFY_USE_NVFP4,
 )
 from generation.poster_composition import PosterComposer
 from generation.background_generation import make_background_generator
@@ -25,6 +26,44 @@ logger = logging.getLogger(__name__)
 # Each variant gets a progressively higher temperature so LoRA 1 explores different
 # visual directions from the same input — no extra fields injected into the schema.
 VARIANT_TEMPERATURES = [0.5, 0.6, 0.7, 0.8, 0.9]
+
+# VLM is allowed to shift a bbox up to this fraction of the canvas (per side).
+# Moves beyond this are rejected and the original template bbox is kept.
+# Rationale: VLM may legitimately nudge a bbox off a face or decorative border
+# (dramatic reasons), but should not redesign the layout.
+VLM_MAX_BBOX_SHIFT = 150  # canvas units (of 1000)
+
+
+def _merge_vlm_preserving_bboxes(vlm_elements, orig_bbox_by_order, logger_ctx=None):
+    """Merge VLM output (color/effects) back onto layout elements while
+    rejecting oversized bbox changes.
+
+    Small moves (<= VLM_MAX_BBOX_SHIFT on any side) pass through unchanged.
+    Large moves get reverted to the original template bbox. Reverts are logged
+    via logger_ctx = (pipeline_id, variant_idx or None).
+    """
+    merged = []
+    reverts = 0
+    for el in vlm_elements:
+        el = dict(el)
+        orig_bb = orig_bbox_by_order.get(el.get("order"))
+        vlm_bb = el.get("bbox")
+        if orig_bb is not None and vlm_bb is not None:
+            diffs = [abs(a - b) for a, b in zip(orig_bb, vlm_bb)]
+            if max(diffs) > VLM_MAX_BBOX_SHIFT:
+                el["bbox"] = orig_bb
+                reverts += 1
+        elif orig_bb is not None:
+            el["bbox"] = orig_bb
+        merged.append(el)
+    if reverts and logger_ctx:
+        pid, variant = logger_ctx
+        try:
+            log(pid, f"VLM: reverted {reverts} oversized bbox change(s) to template",
+                variant=variant)
+        except Exception:
+            pass
+    return merged
 
 # Process-level cache — built once per worker, reused across all jobs
 _FONT_LIBRARY_CACHE: dict | None = None
@@ -115,24 +154,41 @@ class Pipeline:
         design = self._stage_design()
         summary_log(self.id, f"Stage 1 done — style: {', '.join(design.get('style_tags', []))}")
 
-        # Image gen (ComfyUI) ║ Layout (vLLM) in parallel — independent
-        self._stage("image_layout")
-        summary_log(self.id, "Stage 2+3: Image generation & layout (parallel)")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            img_f = pool.submit(self._stage_image_generation, {**self.poster_input, **design})
-            layout_f = pool.submit(self._stage_layout, design)
-            bg = img_f.result()
-            layout = layout_f.result()
-        summary_log(self.id, f"Stage 2+3 done — {len(layout.get('elements', []))} elements laid out")
+        if LAYOUT_FIRST_ENABLED:
+            # Layout-first: pick template before image gen so the image prompt
+            # can condition on where text will land. Adds ~5s (layout time)
+            # vs the parallel path, but unlocks layout-aware image prompting.
+            self._stage("layout")
+            summary_log(self.id, "Stage 2: Layout pick")
+            layout = self._stage_layout(design)
+            summary_log(self.id, f"Stage 2 done — {len(layout.get('elements', []))} elements")
+            self._stage("image")
+            summary_log(self.id, "Stage 3: Image generation")
+            bg = self._stage_image_generation({**self.poster_input, **design, **layout})
+            summary_log(self.id, "Stage 3 done")
+        else:
+            # Image gen (ComfyUI) ║ Layout (vLLM) in parallel — independent
+            self._stage("image_layout")
+            summary_log(self.id, "Stage 2+3: Image generation & layout (parallel)")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                img_f = pool.submit(self._stage_image_generation, {**self.poster_input, **design})
+                layout_f = pool.submit(self._stage_layout, design)
+                bg = img_f.result()
+                layout = layout_f.result()
+            summary_log(self.id, f"Stage 2+3 done — {len(layout.get('elements', []))} elements laid out")
 
         poster_data = {**self.poster_input, **design, **layout}
 
         # VLM analyses background + layout before typography
         if ENABLE_VLM:
             self._stage("vlm")
-            summary_log(self.id, "Stage 4: VLM analysis — refining bboxes & colours")
+            summary_log(self.id, "Stage 4: VLM analysis — refining colours & effects")
             vlm = self._stage_vlm_analysis(poster_data, bg)
-            merged = {**poster_data, "elements": vlm["elements"]}
+            orig_bbox_by_order = {e.get("order", i): e.get("bbox")
+                                  for i, e in enumerate(poster_data.get("elements", []))}
+            merged_elements = _merge_vlm_preserving_bboxes(
+                vlm["elements"], orig_bbox_by_order, logger_ctx=(self.id, None))
+            merged = {**poster_data, "elements": merged_elements}
             summary_log(self.id, "Stage 4 done")
         else:
             log(self.id, "VLM analysis skipped (ENABLE_VLM=false)")
@@ -148,6 +204,16 @@ class Pipeline:
         text_layer = self._stage_rendering(typo)
         final = self.composer.compose(bg, text_layer)
         path = self._save_poster(final, output_path)
+        bg_path = Path(str(path).replace(".png", "_bg.png"))
+        bg_path.write_bytes(bg)
+        sidecar = {
+            "poster_id": self.id,
+            "variant": None,
+            "canvas": typo.get("canvas", {}),
+            "elements": typo.get("elements", []),
+            "background_path": str(bg_path),
+        }
+        Path(str(path).replace(".png", ".json")).write_text(json.dumps(sidecar, indent=2))
         elapsed = time.time() - t0
         total_tokens = self.client.prompt_tokens + self.client.completion_tokens
         log(self.id, f"Done in {elapsed:.1f}s | tokens: {self.client.prompt_tokens} prompt + {self.client.completion_tokens} completion = {total_tokens} total")
@@ -181,7 +247,33 @@ class Pipeline:
             width = canvas.get("width", 1024)
             height = canvas.get("height", 1024)
 
-            prompts = [self._build_image_prompt({**self.poster_input, **designs[i]}) for i in range(num_variants)]
+            # Visual-pick: one multimodal call ranks candidates, each variant
+            # takes a different rank position. Pre-populate the cache so the
+            # per-variant _stage_layout calls below just fetch results.
+            # When LAYOUT_FIRST_ENABLED is on, this must run BEFORE prompts
+            # are built so _build_image_prompt can inject a text-zone directive
+            # derived from the chosen template's bboxes.
+            self._visual_pick_layouts = None
+            from utilities import config as _cfg
+            if _cfg.LAYOUT_VISUAL_PICK_ENABLED:
+                try:
+                    self._visual_pick_layouts = self._precompute_visual_pick(
+                        designs, num_variants)
+                except Exception as e:
+                    log(self.id, f"Layout visual-pick precompute failed: {e}")
+                    self._visual_pick_layouts = None
+
+            # Build prompts. If LAYOUT_FIRST and we have precomputed layouts,
+            # merge the chosen layout into each variant's data so the directive
+            # gets appended.
+            prompts = []
+            for i in range(num_variants):
+                data = {**self.poster_input, **designs[i]}
+                if LAYOUT_FIRST_ENABLED and self._visual_pick_layouts:
+                    variant_layout = self._visual_pick_layouts.get(i)
+                    if variant_layout:
+                        data = {**data, "elements": variant_layout}
+                prompts.append(self._build_image_prompt(data))
             for i, p in enumerate(prompts):
                 log(self.id, f"[v{i}] Image prompt: {p}")
 
@@ -228,6 +320,19 @@ class Pipeline:
         # ComfyUI: each variant runs its own full pipeline in parallel,
         # but image generation is serialised via semaphore (ComfyUI is single-job)
         import threading
+        # Visual-pick precompute shared across variants (same as Diffusers branch)
+        self._visual_pick_layouts = None
+        from utilities import config as _cfg
+        if _cfg.LAYOUT_VISUAL_PICK_ENABLED:
+            try:
+                self._visual_pick_layouts = self._precompute_visual_pick(
+                    designs, num_variants)
+            except Exception as e:
+                import traceback
+                log(self.id, f"Layout visual-pick precompute failed: {e}")
+                log(self.id, f"Traceback:\n{traceback.format_exc()}")
+                self._visual_pick_layouts = None
+
         _comfyui_sem = threading.Semaphore(1)
         results = {}
         with ThreadPoolExecutor(max_workers=num_variants) as pool:
@@ -249,27 +354,46 @@ class Pipeline:
     def _stage_design_variant(self, variant_idx):
         temperature = VARIANT_TEMPERATURES[variant_idx % len(VARIANT_TEMPERATURES)]
         from generation.design_layout_predictor import DesignPredictor
+        from generation.layout_visual_retrieval import normalize_tag
         predictor = DesignPredictor(self.client, self.prompts_dir, model=self.design_model)
-        return predictor.predict_design(self._build_sanitized_design_input(), temperature=temperature)
+        design = predictor.predict_design(self._build_sanitized_design_input(), temperature=temperature)
+        user_tags_raw = (self.poster_input.get("style", {}) or {}).get("poster_style", []) or []
+        user_tags = [t for t in (normalize_tag(x) for x in user_tags_raw if x) if t]
+        if user_tags:
+            design["style_tags"] = user_tags
+        return design
 
     def _generate_single_variant(self, design, variant_idx, output_path, comfyui_sem=None):
-        # Layout can run immediately; image gen waits for ComfyUI semaphore
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            layout_f = pool.submit(self._stage_layout, design, variant_idx)
-            def _image_gen():
-                if comfyui_sem:
-                    with comfyui_sem:
-                        return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
-                return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
-            img_f = pool.submit(_image_gen)
-            bg = img_f.result()
-            layout = layout_f.result()
+        if LAYOUT_FIRST_ENABLED:
+            # Layout resolves first (cheap; often cached by _precompute_visual_pick),
+            # then image gen can see the chosen template's bboxes.
+            layout = self._stage_layout(design, variant_idx)
+            if comfyui_sem:
+                with comfyui_sem:
+                    bg = self._stage_image_generation(
+                        {**self.poster_input, **design, **layout}, variant=variant_idx)
+            else:
+                bg = self._stage_image_generation(
+                    {**self.poster_input, **design, **layout}, variant=variant_idx)
+        else:
+            # Layout can run immediately; image gen waits for ComfyUI semaphore
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                layout_f = pool.submit(self._stage_layout, design, variant_idx)
+                def _image_gen():
+                    if comfyui_sem:
+                        with comfyui_sem:
+                            return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
+                    return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
+                img_f = pool.submit(_image_gen)
+                bg = img_f.result()
+                layout = layout_f.result()
         return self._finish_variant(design, layout, bg, variant_idx, output_path)
 
     # ── Stages ──
 
     def _stage_design(self):
         from generation.design_layout_predictor import DesignPredictor
+        from generation.layout_visual_retrieval import normalize_tag
         t0 = time.time()
         log(self.id, "Design: start")
         summary_log(self.id, "Design: start")
@@ -277,6 +401,18 @@ class Pipeline:
         design = predictor.predict_design(self._build_sanitized_design_input())
         if not design.get("final_image_prompt"):
             raise ValueError("Design stage failed: no final_image_prompt")
+
+        # If the user supplied style tags on the input, they override the LLM's
+        # picks for retrieval. The LLM's style_tags are only trusted when the
+        # user left poster_style empty.
+        user_tags_raw = (self.poster_input.get("style", {}) or {}).get("poster_style", []) or []
+        user_tags = [normalize_tag(t) for t in user_tags_raw if t]
+        user_tags = [t for t in user_tags if t]
+        if user_tags:
+            log(self.id, f"Design: overriding LLM style_tags with user poster_style: {user_tags} "
+                         f"(LLM suggested: {design.get('style_tags')})")
+            design["style_tags"] = user_tags
+
         elapsed = time.time() - t0
         log(self.id, f"Design: done in {elapsed:.1f}s — style_tags: {design.get('style_tags')}")
         log(self.id, f"Design output:\n{json.dumps(design, indent=2)}")
@@ -285,11 +421,114 @@ class Pipeline:
 
     def _stage_layout(self, design_data, variant=None):
         from generation.design_layout_predictor import LayoutPredictor
+        from utilities import config as _cfg
         t0 = time.time()
         log(self.id, "Layout: start", variant=variant)
         summary_log(self.id, f"Layout: start", variant=variant)
-        predictor = LayoutPredictor(self.client, self.prompts_dir, model=self.layout_model)
+
+        # Visual-pick path precomputes all variants in one VLM call; individual
+        # _stage_layout calls just fetch their pre-resolved result.
+        if _cfg.LAYOUT_VISUAL_PICK_ENABLED:
+            cache = getattr(self, "_visual_pick_layouts", None)
+            if cache is not None and variant in cache and cache[variant] is not None:
+                elements = cache[variant]
+                log(self.id, "Layout: using visual-pick (precomputed)", variant=variant)
+                # fall through to the post-processing below
+                return self._postprocess_layout(elements, design_data, variant, t0)
+            # If not precomputed (e.g. Plan B needed for this poster), fall through
+            # to the existing default path below.
+            log(self.id, "Layout: visual-pick had no candidates; falling back", variant=variant)
+
+        if _cfg.LAYOUT_FEWSHOT_ENABLED:
+            from generation.fewshot_layout_predictor import FewShotLayoutPredictor
+            log(self.id, "Layout: using few-shot path (A3B)", variant=variant)
+            predictor = FewShotLayoutPredictor(
+                endpoint=_cfg.LAYOUT_FEWSHOT_ENDPOINT,
+                model=_cfg.LAYOUT_FEWSHOT_MODEL,
+                index_path=_cfg.LAYOUT_INDEX_PATH,
+                prompt_path=_cfg.LAYOUT_FEWSHOT_PROMPT,
+                k=_cfg.LAYOUT_FEWSHOT_K,
+                temperature=_cfg.LAYOUT_TEMPERATURE,
+                top_p=_cfg.LAYOUT_TOP_P,
+                max_tokens=_cfg.LAYOUT_MAX_TOKENS,
+                retrieval_temperature=_cfg.LAYOUT_FEWSHOT_RETRIEVAL_TEMP,
+                retrieval_seed=variant,
+            )
+        else:
+            predictor = LayoutPredictor(self.client, self.prompts_dir, model=self.layout_model)
         elements = predictor.predict_layout(self.poster_input, design_data)
+        return self._postprocess_layout(elements, design_data, variant, t0)
+
+    def _precompute_visual_pick(self, designs, num_variants):
+        """Single VLM call ranks structural candidates; each variant uses a
+        different rank position. Returns {variant_idx: layout_elements or None}.
+        None for a variant means 'no candidates found - fall back'.
+        """
+        from utilities import config as _cfg
+        from collections import Counter
+        from generation.visual_pick_layout_predictor import VisualPickLayoutPredictor
+
+        input_roles = Counter(e.get("role", "?") for e in self.poster_input.get("elements", []))
+        log(self.id, f"visual-pick: input roles={dict(input_roles)}, "
+                     f"style_tags={designs[0].get('style_tags', [])}")
+
+        predictor = VisualPickLayoutPredictor(
+            endpoint=_cfg.LAYOUT_VISUAL_PICK_ENDPOINT,
+            model=_cfg.LAYOUT_VISUAL_PICK_MODEL,
+            index_path=_cfg.LAYOUT_INDEX_PATH,
+            prompt_path=_cfg.LAYOUT_VISUAL_PICK_PROMPT,
+            k=_cfg.LAYOUT_VISUAL_PICK_K,
+            debug_dump_dir=(_cfg.LAYOUT_VISUAL_PICK_DEBUG_DUMP or None),
+            use_vlm_ranking=_cfg.LAYOUT_VISUAL_PICK_USE_VLM,
+        )
+        design_for_retrieval = designs[0]
+        layouts = predictor.predict_layouts_for_variants(
+            self.poster_input, design_for_retrieval, num_variants)
+        if layouts is None:
+            log(self.id, "visual-pick: retriever returned 0 candidates - "
+                         "no template matches this role composition")
+            return None
+
+        # Append one line to the consolidated template-selection log so we
+        # can later analyse which templates are being picked across runs.
+        try:
+            self._log_template_selection(designs, layouts, num_variants)
+        except Exception as e:
+            log(self.id, f"template-selection log write failed: {e}")
+
+        return {i: layouts[i] for i in range(num_variants)}
+
+    def _log_template_selection(self, designs, layouts, num_variants):
+        """Append one JSON line per batch to logs/template_selections.jsonl.
+        Carries enough context to analyse 'what got picked, for what input'."""
+        import datetime
+        log_path = Path(__file__).resolve().parents[1] / "logs" / "template_selections.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        picked_ids_per_variant = []
+        for v in range(num_variants):
+            layout_elements = layouts[v] if v < len(layouts) else []
+            tid = None
+            for el in layout_elements:
+                if el.get("_picked_template_id"):
+                    tid = el["_picked_template_id"]
+                    break
+            picked_ids_per_variant.append(tid)
+        record = {
+            "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+            "poster_id": self.id,
+            "user_description": (self.poster_input.get("style", {}) or {}).get("design_context", "")[:300],
+            "user_poster_style": (self.poster_input.get("style", {}) or {}).get("poster_style", []),
+            "design_style_tags": designs[0].get("style_tags", []),
+            "num_variants": num_variants,
+            "picked_per_variant": picked_ids_per_variant,
+            "element_roles": [e.get("role") for e in self.poster_input.get("elements", [])],
+            "canvas": self.poster_input.get("canvas", {}),
+        }
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        log(self.id, f"template-selection logged: picked={picked_ids_per_variant}")
+
+    def _postprocess_layout(self, elements, design_data, variant, t0):
         for e in elements:
             if "bbox" in e:
                 x0, y0, x1, y1 = e["bbox"]
@@ -314,8 +553,18 @@ class Pipeline:
         return result
 
     def _build_image_prompt(self, poster_data: dict) -> str:
-        """Build the final image generation prompt from poster data."""
+        """Build the final image generation prompt from poster data.
+
+        When LAYOUT_FIRST_ENABLED is on and the poster_data contains layout
+        elements (bboxes), a text-zone directive is prepended to steer FLUX
+        toward composing calm negative space where text will land.
+        """
         prompt = poster_data.get("final_image_prompt") or poster_data.get("image_prompt", "A decorative poster background")
+        if LAYOUT_FIRST_ENABLED and poster_data.get("elements"):
+            from generation.text_zone_directive import directive_for_layout
+            directive = directive_for_layout({"elements": poster_data["elements"]})
+            if directive:
+                prompt = f"{prompt} {directive}"
         if poster_data.get("palette"):
             parts = []
             image_palette_keys = ("primary", "secondary", "accent")
@@ -344,9 +593,27 @@ class Pipeline:
         log(self.id, f"{v}Image generation: start — {canvas['width']}x{canvas['height']}")
         log(self.id, f"{v}Image prompt: {prompt}")
         summary_log(self.id, f"{v}Image gen: start — {canvas['width']}x{canvas['height']}")
+
+        # Regional conditioning: when enabled AND we have layout bboxes, build
+        # a greyscale mask of the text zones and submit the regional workflow.
+        workflow = "Flux2-Klein-4B.json"
+        mask_bytes = None
+        elements = poster_data.get("elements") or []
+        if COMFY_WORKFLOW_REGIONAL and LAYOUT_FIRST_ENABLED and elements:
+            try:
+                from generation.text_zone_mask import build_mask
+                mask_bytes = build_mask(elements, canvas["width"], canvas["height"])
+                workflow = "Flux2-Klein-4B-Regional-NVFP4.json" if COMFY_USE_NVFP4 else "Flux2-Klein-4B-Regional.json"
+                log(self.id, f"{v}Regional mask built ({len(mask_bytes)} bytes) - using regional workflow")
+            except Exception as e:
+                log(self.id, f"{v}Regional mask build failed: {e} - falling back to non-regional workflow")
+                mask_bytes = None
+                workflow = "Flux2-Klein-4B.json"
+
         self.bg_generator.submit_job(
             prompt, width=canvas["width"], height=canvas["height"],
-            workflow_path="Flux2-Klein-4B.json", negative_prompt=negative_prompt,
+            workflow_path=workflow, negative_prompt=negative_prompt,
+            mask_bytes=mask_bytes,
         )
         result = self.bg_generator.wait_for_completion(timeout=600)
         elapsed = time.time() - t0
@@ -362,7 +629,11 @@ class Pipeline:
         poster_data = {**self.poster_input, **design, **layout}
         if ENABLE_VLM:
             vlm = self._stage_vlm_analysis(poster_data, bg, variant=v)
-            merged = {**poster_data, "elements": vlm["elements"]}
+            orig_bbox_by_order = {e.get("order", i): e.get("bbox")
+                                  for i, e in enumerate(poster_data.get("elements", []))}
+            merged_elements = _merge_vlm_preserving_bboxes(
+                vlm["elements"], orig_bbox_by_order, logger_ctx=(self.id, v))
+            merged = {**poster_data, "elements": merged_elements}
         else:
             merged = poster_data
         typo = self._stage_typography(merged, variant=v)
@@ -373,7 +644,26 @@ class Pipeline:
         vpath = str(output_path).replace(".png", f"_v{variant_idx}.png")
         t_save = time.time()
         path = self._save_poster(final, vpath)
-        log(self.id, f"Save: done in {time.time()-t_save:.1f}s → {path}", variant=v)
+        bg_path = Path(str(path).replace(".png", "_bg.png"))
+        bg_path.write_bytes(bg)
+        # Extract the picked template id from the layout before typography
+        # may have stripped it off the elements.
+        template_id = None
+        for el in layout.get("elements", []):
+            if el.get("_picked_template_id"):
+                template_id = el["_picked_template_id"]
+                break
+        sidecar = {
+            "poster_id": self.id,
+            "variant": v,
+            "template_id": template_id,
+            "canvas": typo.get("canvas", {}),
+            "elements": typo.get("elements", []),
+            "background_path": str(bg_path),
+        }
+        sidecar_path = Path(str(path).replace(".png", ".json"))
+        sidecar_path.write_text(json.dumps(sidecar, indent=2))
+        log(self.id, f"Save: done in {time.time()-t_save:.1f}s → {path} (+sidecar)", variant=v)
         summary_log(self.id, f"[v{v}] Total: {time.time()-t_variant:.1f}s → {path}")
         return path
 
@@ -550,6 +840,7 @@ class Pipeline:
             "canvas_height": self.poster_input.get("canvas", {}).get("height", 1350),
             "orientation": self.poster_input.get("canvas", {}).get("orientation", "portrait"),
             "user_subject": self.poster_input.get("background_description", ""),
+            "user_poster_style": style.get("poster_style", []) or [],
             "design_brief": self._sanitize_design_brief(style.get("design_context", "")),
             "typography_requirements": self._summarize_typography(
                 self.poster_input.get("elements", [])),

@@ -4,15 +4,30 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from utilities.backends import get_backend
-
-_backend = get_backend()
-
+# Model registry for the admin panel. Each entry is a service the user can
+# start/stop. Ports must match the compose files under models/ (ui polls /health
+# on these ports to show live status).
 MODELS = {
-    _backend.model_id: _backend.ui_model_entry(),
-    "vlm-server": {"name": "VLM Server (vision)", "port": 8005, "status": "stopped", "uptime": "—", "version": "llama.cpp"},
-    "comfy-ui": {"name": "ComfyUI", "port": 8188, "status": "stopped", "uptime": "—", "version": "ComfyUI"},
-    "diffusers": {"name": "Diffusers (image gen)", "port": None, "status": "stopped", "uptime": "—", "version": "FLUX"},
+    "vllm-a3b": {
+        "name": "vLLM - Qwen3.5-35B-A3B-FP8 (MoE, current)",
+        "port": 8005, "status": "stopped", "uptime": "—",
+        "version": "docker-compose.vllm-a3b.yml",
+    },
+    "vllm-27b-lora": {
+        "name": "vLLM - Qwen3.5-27B-FP8 + layout LoRA (legacy A/B)",
+        "port": 8004, "status": "stopped", "uptime": "—",
+        "version": "docker-compose.vllm.yml",
+    },
+    "comfy-ui": {
+        "name": "ComfyUI (image gen)",
+        "port": 8188, "status": "stopped", "uptime": "—",
+        "version": "ComfyUI",
+    },
+    "diffusers": {
+        "name": "Diffusers (image gen fallback)",
+        "port": None, "status": "stopped", "uptime": "—",
+        "version": "FLUX",
+    },
 }
 
 STYLES = [

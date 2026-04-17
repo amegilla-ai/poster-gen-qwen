@@ -54,35 +54,22 @@
 
       <div class="card">
         <div class="field-label">Generation options</div>
-        <div style="margin-bottom:0.75rem;">
-          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Pipeline</div>
-          <select name="pipeline_type" id="pipeline_type" style="width:100%;">
-            <option value="standard">Standard</option>
-            <option value="postrender">Post-Render AI Refinement ⭐</option>
-            <option value="compare">Compare: LoRA vs Base model</option>
-          </select>
-          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">Post-render uses visual AI critique after rendering.</div>
-        </div>
+        <input type="hidden" name="pipeline_type" value="standard">
+        <input type="hidden" name="refine_iterations" value="0">
         <div>
-          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Variants</div>
+          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">How many variants?</div>
           <select name="num_variants" id="num_variants" style="width:100%;">
-            <option value="1">1 — Single poster</option>
-            <option value="2">2 — Two variants</option>
-            <option value="3">3 — Three variants</option>
-            <option value="4">4 — Four variants</option>
-            <option value="5" selected>5 — Five variants</option>
+            <option value="1">1 poster</option>
+            <option value="2">2 variants</option>
+            <option value="3" selected>3 variants</option>
+            <option value="4">4 variants</option>
+            <option value="5">5 variants</option>
           </select>
-          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">Variants explore divergent creative directions.</div>
-        </div>
-        <div style="margin-top:0.75rem;">
-          <div style="font-size:0.6rem; color:var(--muted); margin-bottom:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Refinement iterations</div>
-          <select name="refine_iterations" style="width:100%;">
-            <option value="0">0 — None</option>
-            <option value="1" selected>1 — Single pass</option>
-            <option value="2">2 — Two passes</option>
-            <option value="3">3 — Three passes</option>
-          </select>
-          <div style="font-size:0.6rem; color:var(--muted); margin-top:0.25rem;">VLM critiques the render and adjusts layout. Adds ~30s per iteration.</div>
+          <div style="font-size:0.65rem; color:var(--muted); margin-top:0.4rem; line-height:1.4;">
+            Each variant picks a different curated layout template (ranked by style-fit to your description).
+            You'll see them side-by-side and can download any as a flattened PNG or as an editable SVG
+            (fonts as text, opens in Inkscape for manual refinement).
+          </div>
         </div>
       </div>
 
