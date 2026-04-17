@@ -147,7 +147,7 @@ Used for offline "what got picked, for what input" analysis across runs.
 
 ## Stage 3: Image generation
 
-**Backend:** ComfyUI (`IMAGE_BACKEND=comfyui`, `COMFYUI_URL=http://127.0.0.1:8188`) or diffusers direct.
+**Backend:** ComfyUI (`IMAGE_BACKEND=comfyui`, `COMFYUI_URL=http://127.0.0.1:8189` - the `comfyui-blackwell-docker` container) or diffusers direct.
 **Model:** FLUX.2-Klein 4B (BF16) at `~/ComfyUI/models/unet/flux2-klein-4b.safetensors`; NVFP4 variant available when `COMFY_USE_NVFP4=true`.
 
 ### Workflow selection
