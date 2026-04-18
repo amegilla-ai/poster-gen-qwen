@@ -210,16 +210,38 @@ def _start_llamacpp_terminal():
 
 
 
+COMFY_COMPOSE_DIR = Path.home() / "DGX-Spark-ComfyUI"
+
+
 def start_comfyui_terminal():
-    print("Starting ComfyUI on port 8188 in new terminal...")
-    cmd = (
-        "cd ~/ComfyUI && source custom_nodes/.venv/bin/activate && "
-        "python3 main.py --listen 127.0.0.1 --disable-mmap "
-        "--use-sage-attention --supports-fp8-compute "
-        "--gpu-only --cache-none --port 8188; "
-        "exec bash"
+    """Start the DGX-Spark-ComfyUI container via docker compose.
+
+    The canonical ComfyUI setup on this machine is the `comfyui-spark` container
+    built from ~/DGX-Spark-ComfyUI/ (CUDA 13.1, PyTorch cu130, SageAttention
+    compiled for sm_121, comfy_kitchen NVFP4 wheel + unified-memory patch).
+    See docs/comfy-mem.md for the patch rationale.
+    """
+    compose_file = COMFY_COMPOSE_DIR / "docker-compose.yml"
+    if not compose_file.exists():
+        print(f"error: {compose_file} not found. Is ~/DGX-Spark-ComfyUI/ cloned?")
+        return
+    print("Starting comfyui-spark container on port 8188...")
+    subprocess.Popen(
+        ["docker", "compose", "-f", str(compose_file), "up", "-d"],
+        cwd=str(COMFY_COMPOSE_DIR),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    subprocess.Popen(["gnome-terminal", "--", "bash", "-c", cmd])
+
+
+def stop_comfyui_container():
+    compose_file = COMFY_COMPOSE_DIR / "docker-compose.yml"
+    if not compose_file.exists():
+        return
+    subprocess.run(
+        ["docker", "compose", "-f", str(compose_file), "down"],
+        cwd=str(COMFY_COMPOSE_DIR),
+        capture_output=True,
+    )
 
 
 def start_diffusers_warmup():
@@ -294,6 +316,7 @@ START_FNS = {
 STOP_FNS = {
     "vllm-a3b": _stop_vllm_a3b,
     "vllm-27b-lora": _stop_vllm_27b_lora,
+    "comfy-ui": stop_comfyui_container,
 }
 
 
@@ -307,19 +330,23 @@ def start_all():
     elif image_backend == "diffusers":
         start_diffusers_warmup()
         time.sleep(1)
-    llm_backend = os.environ.get("LLM_BACKEND", "llamacpp")
+    llm_backend = os.environ.get("LLM_BACKEND", "vllm")
     if llm_backend == "vllm":
-        _start_vllm_terminal()
+        _start_vllm_a3b()
     else:
         _start_llamacpp_terminal()
-    print("All services started in separate terminals")
+    print("All services started")
 
 
 def stop_all():
     print("Stopping all services...")
-    subprocess.run(["fuser", "-k", "8004/tcp"], capture_output=True)
-    subprocess.run(["fuser", "-k", "8051/tcp"], capture_output=True)
-    subprocess.run(["fuser", "-k", "8188/tcp"], capture_output=True)
+    stop_comfyui_container()
+    _stop_vllm_a3b()
+    # fuser calls kept as a belt-and-braces cleanup for legacy terminal-launched
+    # processes (llama.cpp, old non-docker ComfyUI). Docker containers above
+    # are the preferred path now.
+    for port in (8004, 8005, 8051, 8188):
+        subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True)
     print("Stopped")
 
 

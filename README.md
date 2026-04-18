@@ -1,141 +1,187 @@
-# Amegilla — AI Poster Generation
+# Amegilla - AI Poster Generation
 
-A FastAPI + HTMX web app for generating designed posters using a multi-stage AI pipeline on NVIDIA DGX Spark (Grace-Blackwell GB10).
+A FastAPI + HTMX app that generates designed posters on an NVIDIA DGX Spark (Grace-Blackwell GB10). The pipeline combines a single vLLM server for LLM + VLM work with a patched ComfyUI container for image generation. Posters are composed end-to-end from a brief: background image, layout-aware text placement, typography, and render.
 
-## Architecture
+## Quick status (2026-04-18)
 
-### Pipeline stages
+- Runs on DGX Spark GB10 with 128 GB unified memory. Production baseline.
+- **Image gen**: FLUX.2 Klein 4B (NVFP4) via the patched `comfyui-spark` container. ~19 s per image at 1080x1350 in isolation.
+- **LLM + VLM**: Qwen3.5-35B-A3B-FP8 served by vLLM on port 8005. Handles design, layout ranking, VLM background analysis, and typography.
+- **Layout**: template retrieval + multimodal VLM ranking (visual-pick). LoRA-based layout generation is retired, pending MoE fine-tuning that we have not yet got to work.
+- **Batch runner**: `tools/batch_briefs.py` with phase-gated orchestration, meant as a production path for multi-brief runs. UI wiring is planned, not yet done.
 
-Default flow with `LAYOUT_FIRST_ENABLED=true`:
+## Sample run
+
+Six posters from a single batch on 2026-04-18 — three briefs, two variants each, phase-gated runner, 1080x1350, total wall time 325s (54s per finished poster including all LLM + image-gen + VLM + typography + render stages).
+
+| Brief | Variant 0 | Variant 1 |
+|---|---|---|
+| `15_same_canvas_d.json` (block-print nautical, "THE TIDE TURNS") | ![d-v0](docs/assets/sample_run/test-same-canvas-d-001_v0.jpg) | ![d-v1](docs/assets/sample_run/test-same-canvas-d-001_v1.jpg) |
+| `16_same_canvas_e.json` (southwestern, "DESERT NIGHTS") | ![e-v0](docs/assets/sample_run/test-same-canvas-e-001_v0.jpg) | ![e-v1](docs/assets/sample_run/test-same-canvas-e-001_v1.jpg) |
+| `17_same_canvas_f.json` (photographic naturalist, "KELP") | ![f-v0](docs/assets/sample_run/test-same-canvas-f-001_v0.jpg) | ![f-v1](docs/assets/sample_run/test-same-canvas-f-001_v1.jpg) |
+
+## Pipeline stages
+
+Default flow, `LAYOUT_FIRST_ENABLED=true`:
 
 ```
 User input
-    ↓
-0. Vibe (optional)           — LLM generates copy + visual direction from a single sentence
-    ↓
-1. Design (LoRA 1)           — image prompt, palette, style tags
-    ↓
-2. Layout                    — visual-pick by default; falls back to LLM generation (few-shot or plain) if retrieval returns nothing
-    ↓
-3. Image gen                 — FLUX.2 Klein (ComfyUI/diffusers); prompt conditioned on layout
-    ↓                          (text-zone directive or regional mask keeps background calm where text lands)
-4. VLM analysis              — reviews actual background image; adjusts color, bbox, and effects per element
-    ↓
-5. Typography               — font family, weight, style selection from library (plain LLM, no LoRA)
-    ↓
-6. Render (Cairo/Pango)      — composites text layer onto background
-    ↓
-Output PNG
+    |
+ 0. Vibe (optional)   - one-sentence -> copy + direction (base LLM)
+    |
+ 1. Design            - image prompt, palette, style tags (base LLM)
+    |
+ 2. Layout            - visual-pick: retrieve templates + VLM rank
+    |
+ 3. Image gen         - FLUX.2 Klein 4B-NVFP4 via ComfyUI; prompt
+                        conditioned on the chosen layout. Regional
+                        workflow applies a text-zone mask so the
+                        background stays calm where text will land.
+    |
+ 4. VLM analysis      - review of the actual background image; adjust
+                        colour, bbox, effects per element
+    |
+ 5. Typography        - font family, weight, style (base LLM)
+    |
+ 6. Render (Cairo)    - compose text layer onto background
+    |
+Output PNG + sidecar JSON (can be downloaded as editable SVG)
 ```
 
-With `LAYOUT_FIRST_ENABLED=false`: image gen and layout run in **parallel** (stage 2 ∥ stage 3). Faster but the image is generated without knowledge of where text will land. Kept as a fallback; layout-first is the default because it unlocks layout-aware image prompting.
+With `LAYOUT_FIRST_ENABLED=false`, image gen and layout run in parallel. Faster but the image is generated without knowledge of text placement. Kept as a fallback.
 
-Optional **post-render pipeline** adds a second VLM review loop after the initial render.
+### Layout path: visual-pick (default)
 
-### Layout path: visual-pick (template retrieval + VLM ranking)
-
-Default layout strategy. Instead of generating a layout from scratch via LoRA 2, the pipeline retrieves real poster templates from a 1038-row index built from the training corpus and the VLM ranks them for the contact sheet.
+Instead of generating a layout from scratch, the pipeline retrieves real poster templates from `data/layout_index.jsonl` (1038 rows built from the training corpus) and the VLM ranks a contact sheet for visual fit.
 
 ```
 target elements (role, chars, lines, words)
-      ↓
-[Stage 1] pre-filter: element_count >= target, role composition covers target
-      ↓
-[Stage 2] capacity assignment: each target element must map to a template slot
-          whose chars/lines can host it (greedy bipartite, 3-pass cascade:
-          strict → +15% chars/+1 line → +30% chars/+2 lines → bbox fallback)
-      ↓
-[Stage 3] style-tag cascade: prefer templates sharing the most style tags
-          (walks threshold down to 0 so mismatched tags don't starve retrieval)
-      ↓
-[Stage 4] rank by (shared_tags, fit_score, style_overlap)
-      ↓
-[Stage 5] archetype-diverse pick: walk ranked list, skip duplicate bbox
-          archetypes until k candidates
-      ↓
-k candidates → contact sheet → A3B multimodal VLM ranks → variant N uses rank N
+      |
+[1] pre-filter       element_count >= target, role composition covers target
+[2] capacity         each target element maps to a template slot that can host
+                     its chars/lines (greedy bipartite, 3-pass strict->relaxed->bbox-fallback)
+[3] style cascade    prefer templates sharing the most style tags, walking
+                     threshold down to 0 so mismatch doesn't starve retrieval
+[4] rank             by (shared_tags, fit_score, style_overlap)
+[5] archetype-diverse pick   walk ranked list, skip duplicate bbox archetypes
+                             until k candidates
+      |
+k candidates -> contact sheet -> A3B multimodal VLM ranks -> variant N uses rank N
 ```
 
-Each picked template passes its `bbox`, alignment, rotation, and layout type through unchanged. Target element text metrics are injected into the assigned template slot so downstream stages see the right content. Full spec in `docs/template-selection.md`.
+Each picked template keeps its `bbox`, alignment, rotation, and layout type. Target element text metrics are injected into the assigned slot so downstream stages see the right content. Full spec: `docs/template-selection.md`.
 
-**Why not LLM layout generation anymore?** Successive LoRA fine-tunes produced too-safe layouts and slot resizing either collided adjacent slots or shrank text below legibility. Using curated templates verbatim keeps layouts in the design space of real posters. The LLM path remains available as a fallback (set `LAYOUT_VISUAL_PICK_ENABLED=false` in `.env`) and LoRA 2 will be revisited once MoE fine-tuning is proven.
+**Ratings sidecar** (`data/template_ratings.jsonl`): templates can be marked `loved`, `preferred`, or `rejected`. Rating is the primary sort key at rank time (`loved > preferred > unrated > rejected`), with structural fit as the tiebreaker. Rejected templates still fall through as a last resort if nothing better matches. Written by the Results-page rating workflow in the UI.
 
-**Logs**: every `select()` call appends to `logs/template_selections.jsonl`; when the strict cascade misses, `logs/template_selection_exceptions.jsonl` captures the target shape plus per-role corpus nearest-maxima, so gaps in the template corpus surface over time.
+**Why not LLM layout generation anymore?** Successive LoRA fine-tunes produced safe layouts, and slot resizing either collided adjacent slots or shrank text below legibility. Curated templates keep layouts in the design space of real posters. The LLM path remains as a fallback (`LAYOUT_VISUAL_PICK_ENABLED=false`) and LoRA 2 will be revisited once MoE fine-tuning is working.
 
-**Ratings sidecar**: `data/template_ratings.jsonl` can mark templates `rejected` (excluded from retrieval) or `preferred` (loaded but not yet used as a ranking boost).
+### How styles are decided
+
+A poster has two sources of style tags: what the user picks, and what the design LLM generates.
+
+**User-picked styles.** The UI (`/style` page) shows a curated gallery of ~31 movements (Bauhaus, Swiss, Constructivism, Art Deco, Vaporwave, Cyberpunk, Risograph, Botanical, ...). Each is defined in `ui/config.py::STYLES` with a short description, a `visual_prompt` (how the image should feel), and a `typography_prompt` (how the text should feel). Users can select one or more. These land in the brief as `style.poster_style`.
+
+**Design-stage tags.** The design LLM returns its own `style_tags` in the design JSON (see `prompts/1_design_prompt.txt` for the controlled vocabulary it picks from). The pipeline merges user tags with design tags before retrieval, with user tags taking priority when present.
+
+**Normalisation.** All tags run through `normalize_tag()` (`generation/layout_visual_retrieval.py`): lowercased, spaces and hyphens collapsed to underscores, a `_style` suffix stripped, and a small alias table applied. So `"Art Deco"`, `"art-deco"`, and `"art_deco_style"` all normalise to `art_deco`.
+
+**Where tags drive the pipeline.**
+
+- **Retrieval (visual-pick stage 3)**: templates ranked by shared-tag overlap with the brief's normalised tags. Cascade walks the overlap threshold down to 0 so unusual combinations still return candidates.
+- **Design prompt**: user-selected styles' `visual_prompt` strings are concatenated into the design LLM's system prompt so the generated image prompt matches the requested movement.
+- **Typography**: `typography_prompt` strings feed the typography LLM for font choice and hierarchy.
+- **VLM ranking**: the contact-sheet ranking call sees the style tags too, so the ranker can reward templates whose visual character fits the movement.
+
+Bottom line: **tag normalisation means capitalisation and punctuation don't matter**, but the exact tag vocabulary does - a brief asking for "Constructivism" will retrieve different templates than one asking for "Constructivist". When authoring briefs outside the UI, the safest set of tags is the `STYLES[*].name` list in `ui/config.py`.
 
 ### Layout path: LLM generation (fallback)
 
-Kept as a fallback when visual-pick has no candidates. Two sub-paths:
+Kept for when visual-pick has no candidates. Two sub-paths:
 
-- **Few-shot** (`LAYOUT_FEWSHOT_ENABLED=true`) — `FewShotLayoutPredictor` retrieves K similar training examples from the same index and asks the base LLM to emit a new layout.
-- **Plain LLM** — `LayoutPredictor` asks the model to emit a layout with no retrieval context. Uses the `layout` LoRA adapter when `LORA_LAYOUT_ENABLED=true`.
+- **Few-shot** (`LAYOUT_FEWSHOT_ENABLED=true`): `FewShotLayoutPredictor` retrieves K similar training examples and asks the base LLM to emit a new layout.
+- **Plain LLM**: asks the model to emit a layout with no retrieval context. Would use the `layout` LoRA adapter if `LORA_LAYOUT_ENABLED=true` and one is loaded.
 
-See `docs/lora-training-and-serving.md` for LoRA 2 training and serving details.
+See `docs/lora-training-and-serving.md` for the LoRA training story (not currently active).
+
+### Image gen: regional workflow
+
+When `COMFY_WORKFLOW_REGIONAL=true` and a layout has element bboxes, the pipeline builds a greyscale mask of the text-zone rectangles and submits the regional workflow `generation/Flux2-Klein-4B-Regional-NVFP4.json`. The mask applies a "calm background" sub-prompt to the masked regions so the generator leaves readable space where text will land. The non-regional workflow is still there for comparison.
+
+NVFP4 is the default and fastest path on GB10 (`COMFY_USE_NVFP4=true`, backed by `comfy_kitchen` in the container). A BF16 4B path and a 9B path also exist; the 9B path has not been re-validated post the container migration.
 
 ### Models
 
 | Role | Model | Notes |
 |---|---|---|
-| LLM + VLM | `Qwen3.5-35B-A3B-FP8` | vLLM via `hellohal2064/vllm-qwen3.5-gb10`; handles all JSON stages and VLM vision calls |
-| LoRA 1 - Design | `image-prompt` adapter | Image prompt + palette generation; trained with `~/qwen-train` |
-| Layout retrieval | template index (`data/layout_index.jsonl`, 1038 rows) | Default. Structural retrieval + multimodal VLM ranking; see `docs/template-selection.md` |
-| LoRA 2 - Layout | `layout` adapter | Fallback path. Bbox/layout/alignment/rotation; pending MoE-training decision |
-| Image gen | FLUX.2 Klein | `black-forest-labs/FLUX.2-klein-9B` via ComfyUI or diffusers |
+| LLM + VLM | Qwen3.5-35B-A3B-FP8 | Serves every text / vision LLM stage: design, layout ranking, VLM analysis, typography. Via vLLM on port 8005. |
+| Image gen | FLUX.2 Klein 4B-NVFP4 | Default. Regional workflow + text-zone mask. |
+| Image gen (alt) | FLUX.2 Klein 4B BF16 | Baseline. Works but ~40% slower. |
+| Image gen (alt) | FLUX.2 Klein 9B (FP8 or BF16) | Available, not re-benchmarked since the container migration. |
+
+LoRAs are **retired** pending a working MoE fine-tune. `LORA_IMAGE_PROMPT_ENABLED=false` and `LORA_LAYOUT_ENABLED=false` reflect that. The design and layout prompts are on the base A3B model.
 
 ### Multi-variant batch
 
-When generating multiple variants:
-- Design stage: N concurrent vLLM requests at escalating temperatures so LoRA 1 explores different visual directions from the same input
-- Image gen: one image at a time (sequential), each overlapped with its own layout vLLM call in a 2-thread pool
-- VLM + typography + render: N concurrent threads after all images are ready
+A single brief with N variants:
 
-Sequential image gen was chosen over batched forward pass to avoid OOM on 128GB unified memory — vLLM holds ~50% VRAM and a batched diffusers call multiplies peak activations by N.
+- Design: N concurrent vLLM requests at escalating temperatures so the base model explores different visual directions
+- Image gen: one image at a time via a process-wide semaphore (`_COMFYUI_GLOBAL_LOCK`) - ComfyUI handles one job at a time
+- VLM + typography + render: N concurrent threads once each image is ready
+
+Batched diffusers was considered and rejected - on 128 GB unified memory with vLLM holding its 0.3 share, a batched forward pass multiplies peak activations by N and risks OOM.
 
 ### Phase-gated batch runner (recommended for multi-brief runs)
 
-For `tools/batch_briefs.py` runs spanning multiple briefs, a phase-gated runner is available behind `PIPELINE_PHASE_GATED=true` (see `docs/comfy-mem.md` for background). It reorganises the work into three discrete phases across *all* briefs:
+`tools/batch_briefs.py` with `PIPELINE_PHASE_GATED=true` runs multi-brief batches in three explicit phases across **all** briefs, avoiding the GPU contention that bites when vLLM inference overlaps with ComfyUI sampling on the same SMs:
 
-1. **Design + visual-pick layout** — concurrent across briefs; vLLM-heavy, ComfyUI idle
-2. **Image generation** — strictly sequential across all (brief, variant) pairs so ComfyUI runs uncontended
-3. **VLM + typography + render** — concurrent across all variants; vLLM-heavy, ComfyUI done
+```
+phase 1  design + visual-pick       all briefs x all variants concurrent  (vLLM-heavy, ComfyUI idle)
+phase 2  image generation           all (brief, variant) pairs sequential (ComfyUI hot, vLLM idle)
+phase 3  VLM + typography + render  all variants concurrent               (vLLM-heavy, ComfyUI done)
+```
 
-**Why**: on unified-memory GB10, concurrent vLLM inference and ComfyUI sampling contend for the same GPU; interleaving them makes ComfyUI ~2× slower per image. Phase-gating keeps each tool on its hot path. On a 6-image batch we measured **412s → 325s (-21%)**, with ComfyUI per-image time returning to single-process bench speed (19s vs 37s contended). Savings scale linearly with batch size.
+Measured on a 6-image batch: **412 s interleaved -> 325 s phased (-21 %)**. ComfyUI per-image drops back to bench speed (~19 s instead of ~37 s contended). Savings scale linearly with batch size. See `docs/comfy-mem.md` for the full analysis.
 
-Existing paths are untouched. With the flag off (default), `batch_briefs` uses the original interleaved runner.
+Existing paths are untouched; the flag just dispatches to a different batch-level runner.
 
 ## Setup
 
 ### Requirements
 
 - Python 3.12+
-- LLM backend (one of):
-  - vLLM via docker (default) — `hellohal2064/vllm-qwen3.5-gb10` serving `Qwen3.5-35B-A3B-FP8`
-  - llama-server (`llama.cpp`) serving `Qwen3.5-35B-A3B` GGUF with `--mmproj` and LoRA adapters
-- FLUX.2 Klein 9B via ComfyUI or: `huggingface-cli download black-forest-labs/FLUX.2-klein-9B`
-- Cairo + Pango for rendering
-- `fonts/fonts.conf` must exist (points fontconfig at `fonts/font_dir`)
+- Docker with NVIDIA Container Toolkit
+- `~/DGX-Spark-ComfyUI/` cloned and built. See `docs/comfy-mem.md` and `tools/patch_comfy_container.sh` for the GB10 memory patch that must be applied to the container (idempotent script).
+- vLLM image `vllm-qwen3.5-gb10-patched` (custom GB10 / sm_121 build). Compose file in `models/docker-compose.vllm-a3b.yml`.
+- FLUX.2 Klein weights on disk at the host paths ComfyUI mounts (`~/ComfyUI/models/`).
+- Cairo + Pango for text rendering.
+- `fonts/fonts.conf` present (points fontconfig at `fonts/font_dir`).
 
 ### Starting services
 
-**vLLM (LLM + LoRA adapters)**
-
-Uses `hellohal2064/vllm-qwen3.5-gb10` (custom GB10/SM121 build, vLLM 0.17.1):
+The admin UI start/stop buttons call `utilities/start_models.py` which shells out to `docker compose`. You can also drive the services directly:
 
 ```bash
-docker rm -f vllm-server && docker compose -f models/docker-compose.vllm.yml up
+# vLLM (Qwen3.5-35B-A3B-FP8 on :8005)
+docker compose -f models/docker-compose.vllm-a3b.yml up -d
+
+# ComfyUI (comfyui-spark on :8188)
+cd ~/DGX-Spark-ComfyUI && docker compose up -d
+
+# Both down
+docker compose -f models/docker-compose.vllm-a3b.yml down
+cd ~/DGX-Spark-ComfyUI && docker compose down
 ```
 
-Config is in `models/docker-compose.vllm.yml`. LoRA adapters are mounted from `~/qwen-train/outputs/` and passed via `--lora-modules`. The pipeline selects adapters per-request by sending `model: "image-prompt"` or `model: "layout"` to the OpenAI-compatible endpoint.
+**Auto-start is disabled.** Both compose files use `restart: "no"` so containers do not come up on reboot or on Docker daemon restart. Start them manually when you want to work.
 
-To disable LoRAs temporarily, set `LORA_IMAGE_PROMPT_ENABLED=false` and `LORA_LAYOUT_ENABLED=false` in `.env` and remove the `--enable-lora` / `--lora-modules` lines from the compose file before restarting.
-
-**ComfyUI**
+**Apply the ComfyUI memory patch on first run of a fresh container**:
 
 ```bash
-python utilities/start_models.py          # starts ComfyUI in a new terminal
-python utilities/start_models.py stop     # kills ports 8004, 8051, and 8188
+tools/patch_comfy_container.sh           # defaults to 'comfyui-spark'
+docker restart comfyui-spark
 ```
+
+The script is idempotent and exits 0 if already patched. The underlying fix is baked into `~/DGX-Spark-ComfyUI/Dockerfile`; run the script only if you are on an older image.
 
 ### Running the UI
 
@@ -144,6 +190,71 @@ cd ui
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
+### Running a batch
+
+```bash
+# Export the flag once per shell
+export PIPELINE_PHASE_GATED=true
+
+python -m tools.batch_briefs test_posters/*.json --variants 2 --workers 3
+```
+
+Each run creates `runs/<YYYY-MM-DD_HHMM>/` containing `logs/`, `posters/`, `manifest.jsonl`, and `summary.md` (per-stage timing rollup).
+
+### Brief JSON format
+
+A brief is a single JSON object describing the poster to generate. Used by both `tools/batch_briefs.py` and the UI's `/upload-json` route. Example:
+
+```json
+{
+  "poster_id": "test-tide-turns-001",
+  "canvas": {"width": 1080, "height": 1350, "orientation": "portrait"},
+  "background_description": "Textured linocut print of crashing ocean waves under a grey sky, hand-carved relief lines, off-white and deep navy, raw paper grain",
+  "style": {
+    "poster_style": ["Block Print", "Nautical"],
+    "design_context": "Rough hand-printed feel, heavy contrast, negative space at the top third for type"
+  },
+  "elements": [
+    {"order": 0, "role": "headline",   "text": "THE TIDE TURNS",                                          "word_count": 3,  "chars_count": 14, "lines": 1},
+    {"order": 1, "role": "subheading", "text": "A documentary film",                                      "word_count": 3,  "chars_count": 19, "lines": 1},
+    {"order": 2, "role": "body",       "text": "Premieres at the Harbor Theatre, Friday October 4 at 8pm", "word_count": 9, "chars_count": 56, "lines": 2},
+    {"order": 3, "role": "tagline",    "text": "Tickets $12 at the door",                                 "word_count": 5,  "chars_count": 24, "lines": 1}
+  ]
+}
+```
+
+#### Top-level fields
+
+| Field | Required | Notes |
+|---|---|---|
+| `poster_id` | optional | Deterministic id for outputs. If omitted, `batch_briefs` fills in `<filename-stem>_<uuid8>`. |
+| `canvas` | yes | Target canvas. `width` and `height` in pixels. `orientation` is informational (`portrait` / `landscape` / `square`). FLUX rounds dimensions to multiples of 8 / 16; the compositor resizes the text layer to match. |
+| `background_description` | yes | Natural-language description of the background you want. Fed into stage 1 (design) along with the style. Can be terse or rich; 30-60 words is a good range. |
+| `style` | yes | Visual direction. |
+| `style.poster_style` | yes | List of style-movement tags (`Bauhaus`, `WPA`, `Art Deco`, `Minimalist`, `Swiss`, ...). Normalised to snake_case internally. Drives visual-pick retrieval and the design prompt. Empty list is allowed but weakens retrieval. |
+| `style.design_context` | optional | Free-text note about mood / palette / composition. Concatenated into the design prompt; useful for steering when style tags alone feel blunt. |
+| `elements` | yes | Ordered list of text elements to place. Retrieval's capacity-assignment stage maps each element onto a template slot that can hold it. |
+
+#### Element fields
+
+| Field | Required | Notes |
+|---|---|---|
+| `order` | yes | 0-indexed position in the list. Must be unique per element. |
+| `role` | yes | One of `headline`, `subheading`, `body`, `tagline`. Drives slot matching, font selection, and rating. |
+| `text` | yes | The actual copy. |
+| `word_count` | yes | Number of space-separated words. Used by retrieval capacity fit. |
+| `chars_count` | yes | Character count (including spaces). Retrieval's primary capacity signal. |
+| `lines` | yes | Expected number of rendered lines for this element. Used in capacity relaxation passes. |
+
+Canonical role order when present: `headline`, `subheading`, `body`, `tagline`. Any single role can be omitted, but mismatch between `elements` and the template library will make retrieval harder.
+
+#### Tips
+
+- Keep element text counts honest — an over-stated `chars_count` will cause retrieval to shortlist templates whose slots are too big and under-use the canvas.
+- `background_description` should describe the background you want _without_ text in it; text is placed in later stages. Phrases like "negative space at the top third for type" in `design_context` help the design prompt leave room for the text layer.
+- More than one style tag is fine and often better; visual-pick's cascade walks the overlap threshold down to 0 so extra tags don't starve retrieval.
+- See `test_posters/*.json` for more worked examples across different canvases, roles, and styles.
+
 ### Environment variables
 
 All config is persisted to `.env` at the project root and editable via the admin UI (`/admin`).
@@ -151,108 +262,162 @@ All config is persisted to `.env` at the project root and editable via the admin
 ```bash
 # LLM backend
 LLM_BACKEND=vllm
-LLM_BASE_MODEL=/models/Qwen3.5-35B-A3B-FP8/snapshots/<snapshot-id>
-
-# vLLM endpoint (served via models/docker-compose.vllm.yml on port 8004)
-VLLM_ENDPOINT=http://127.0.0.1:8004/v1
-
-# LoRA adapter names (must match --lora-modules names in docker-compose.vllm.yml)
-LORA_IMAGE_PROMPT=image-prompt
-LORA_LAYOUT=layout
-
-# LoRA adapter paths on host (mounted into container, trained with ~/qwen-train)
-LORA_IMAGE_PROMPT_PATH=/home/haidij/qwen-train/outputs/lora1_design
-LORA_LAYOUT_PATH=/home/haidij/qwen-train/outputs/lora2_layout
-LORA_IMAGE_PROMPT_ENABLED=false          # design stage uses base A3B since the 9B-LoRA path moved off this deployment
-LORA_LAYOUT_ENABLED=true                 # only consulted when layout fallback is used
+VLLM_ENDPOINT=http://127.0.0.1:8005/v1
 
 # Image backend
 IMAGE_BACKEND=comfyui
 COMFYUI_URL=http://127.0.0.1:8188
 
+# LoRA flags (both off; LoRAs retired pending MoE training)
+LORA_IMAGE_PROMPT_ENABLED=false
+LORA_LAYOUT_ENABLED=false
+
 # Pipeline feature flags
-ENABLE_VLM=true                          # set false to skip VLM analysis stage (faster, no color/bbox correction)
-LAYOUT_FIRST_ENABLED=true                # layout before image gen (default); false runs them in parallel
-LAYOUT_VISUAL_PICK_ENABLED=true          # default layout path; false falls through to LLM generation
-LAYOUT_VISUAL_PICK_USE_VLM=true          # false skips the multimodal ranking call (~5s faster, uses retrieval order)
-LAYOUT_FEWSHOT_ENABLED=false             # fallback sub-path: retrieves K examples for the LLM to learn from
-COMFY_WORKFLOW_REGIONAL=false            # true routes image gen through the regional workflow with a text-zone mask
-PIPELINE_PHASE_GATED=false               # true: batch_briefs runs design+layout / image-gen / finish as explicit phases across all briefs. Avoids GPU contention between vLLM and ComfyUI on unified memory. Recommended for multi-brief runs. See docs/comfy-mem.md.
+ENABLE_VLM=true                  # run VLM background analysis stage
+LAYOUT_FIRST_ENABLED=true        # resolve layout before image gen
+LAYOUT_VISUAL_PICK_ENABLED=true  # default layout path (retrieval + VLM rank)
+LAYOUT_VISUAL_PICK_USE_VLM=true  # false skips the VLM ranking call
+LAYOUT_FEWSHOT_ENABLED=false     # fallback sub-path
+COMFY_WORKFLOW_REGIONAL=true     # route image gen through regional workflow + text-zone mask
+COMFY_USE_NVFP4=true             # use NVFP4-quantised klein 4B UNet
+PIPELINE_PHASE_GATED=false       # true: use phased batch_briefs runner (recommended for multi-brief)
 
 # Token limits
 TYPOGRAPHY_MAX_TOKENS=2000
 VLM_MAX_TOKENS=4096
 ```
 
-## User flow
+## User flow (web UI at `http://localhost:8000`)
 
-1. **Vibe** (optional) — enter a single sentence; LLM generates copy + visual direction
-2. **Describe** — natural language description of the poster concept, mood, and purpose
-3. **Style** — select one or more visual style movements (Bauhaus, WPA, Art Deco, etc.)
-4. **Size** — preset (Instagram, A3, etc.) or custom pixel dimensions
-5. **Text** — headline, subheading, body, tagline, typographic style description
-6. **Review** — summary + pipeline/variant options, then generate
-7. **Generating** — live stage progress, partial variant display as each completes
-8. **Results** — download, regenerate with same inputs
+1. **Vibe** (optional) - enter one sentence; LLM generates copy + visual direction
+2. **Describe** - natural-language brief for concept, mood, purpose
+3. **Style** - pick one or more style movements (Bauhaus, WPA, Art Deco, etc.)
+4. **Size** - preset (Instagram, A3, etc.) or custom pixel dimensions
+5. **Text** - headline, subheading, body, tagline, typographic-style description
+6. **Review** - summary + pipeline / variant options
+7. **Generating** - live per-stage progress; partial variants appear as each completes
+8. **Results** - download PNG or editable SVG; **rate the generated poster** to inform future template prioritisation; regenerate with same inputs
+
+Poster ratings from the Results page feed `data/template_ratings.jsonl`. At retrieval time, templates are sorted by rating priority (`loved` > `preferred` > unrated > `rejected`) as the primary ranking signal, then by structural fit. Rejected templates are not removed - they can still surface when nothing better matches the target shape.
 
 ## Admin UI
 
 Available at `/admin`:
-- **Settings** — all env vars editable in-browser, persisted to `.env`
-- **LoRA adapter paths** — file browser to select checkpoints
-- **Model status** — start/stop vLLM and ComfyUI
-- **Jobs** — per-job status and summary log
-- **Log output** — recent server-side events
+- **Settings** - every env var editable in-browser, persisted to `.env`
+- **Model status** - start/stop vLLM and ComfyUI containers via `utilities/start_models.py`
+- **Jobs** - per-job status + summary log
+- **Log output** - recent server events
+
+## Outputs on disk
+
+A batch run under `runs/<stamp>/`:
+
+```
+runs/2026-04-18_1131/
+  manifest.jsonl        one line per brief, status + result paths
+  summary.md            stage timing rollup, per-brief elapsed
+  logs/
+    <poster_id>.log         verbose per-job log (all stage decisions)
+    <poster_id>.summary.log stage timings (also shown in admin UI)
+  posters/
+    <poster_id>_v0.png      final composited poster
+    <poster_id>_v0.json     sidecar (canvas, elements, template_id, bg path)
+    <poster_id>_v0_bg.png   the raw background image before text overlay
+```
+
+The sidecar JSON is what `tools/render_svg.py` (and the UI Download SVG button) reads to produce an editable SVG with embedded fonts.
 
 ## Project structure
 
 ```
 ui/
-  main.py                        FastAPI app + job queue
-  config.py                      Styles, size presets, model registry
-  templates/                     Jinja2 + HTMX templates
+  main.py                          FastAPI app + job queue + admin routes
+  config.py                        Styles, size presets, model registry
+  templates/                       Jinja2 + HTMX templates
 
 generation/
-  pipeline.py                    Main pipeline (single + batch)
-  pipeline_postrender.py         Post-render VLM refinement pipeline
-  background_generation.py       ComfyUI backend + factory
-  background_generation_diffusers.py  Diffusers backend (FLUX.2 Klein)
-  design_layout_predictor.py     Design + fallback layout LLM predictors
-  visual_pick_layout_predictor.py Default layout path: retrieval + VLM ranking
-  layout_visual_retrieval.py     Template selection engine (see docs/template-selection.md)
-  fewshot_layout_predictor.py    Fallback layout path: retrieval + generative LLM
-  layout_thumbnail.py            Renders contact sheet for visual-pick VLM
-  poster_composition.py          Background + text layer compositor
+  pipeline.py                      Main pipeline (single + batch)
+                                   + phase_* methods for phase-gated batches
+  pipeline_postrender.py           Post-render VLM refinement pipeline
+  background_generation.py         ComfyUI backend + job submission
+  background_generation_diffusers.py  Diffusers backend (unused - kept for reference)
+  design_layout_predictor.py       Design + fallback layout LLM predictors
+  visual_pick_layout_predictor.py  Default layout: retrieval + VLM ranking
+  layout_visual_retrieval.py       Template retrieval engine (see docs/template-selection.md)
+  fewshot_layout_predictor.py      Fallback: retrieval + generative LLM
+  layout_thumbnail.py              Contact-sheet renderer for visual-pick VLM
+  poster_composition.py            Background + text layer compositor
+  text_zone_mask.py                Regional-workflow mask builder + calm-prompt
+  Flux2-Klein-4B-Regional-NVFP4.json  Regional ComfyUI workflow used by default
+  Flux2-Klein-4B.json              Non-regional fallback workflow
+  Flux2-Klein-9B.json              9B workflow (not re-benchmarked post-migration)
 
 rendering/
-  render_cairopango.py           Cairo/Pango text renderer
+  render_cairopango.py             Cairo/Pango text renderer
 
 fonts/
-  font_catalogue.json            Font metadata (character, best_for)
-  font_dir/                      Font files
+  font_catalogue.json              Font metadata
+  font_dir/                        Font files
 
 prompts/
-  0_vibe_prompt.txt              Vibe mode — copy + visual direction from one sentence
-  1_design_prompt.txt            LoRA 1 — image prompt + palette
-  2_layout_prompt.txt            LoRA 2 fallback — bbox + structure (LLM generation)
-  2_layout_prompt_fewshot.txt    Fewshot fallback — layout generation with retrieved examples
-  2_layout_prompt_visual_pick.txt Visual-pick — system prompt for the VLM ranking call
-  3_fonts_prompt.txt             Typography selection
-  4_vlm_analysis_prompt.txt      VLM — color + bbox nudge from background image
-  5_postrender_vlm_prompt.txt    Post-render VLM review (base model)
+  0_vibe_prompt.txt                Vibe mode
+  1_design_prompt.txt              Design (image prompt + palette)
+  2_layout_prompt.txt              Fallback layout (plain LLM)
+  2_layout_prompt_fewshot.txt      Fallback layout (few-shot)
+  2_layout_prompt_visual_pick.txt  Visual-pick VLM ranking
+  3_fonts_prompt.txt               Typography
+  4_vlm_analysis_prompt.txt        VLM background review
+  5_postrender_vlm_prompt.txt      Post-render review
 
 utilities/
-  config.py                      All env-var config
-  llm_client.py                  vLLM HTTP client
-  start_models.py                Launch/stop vLLM + ComfyUI
-  logging.py                     Per-job logging
+  config.py                        All env-var config
+  llm_client.py                    vLLM HTTP client
+  start_models.py                  Compose up/down for containers
+  logging.py                       Per-job logging (log dir from POSTER_LOG_DIR)
+
+tools/
+  batch_briefs.py                  Batch runner (interleaved + phase-gated)
+  comfy_bench.py                   ComfyUI micro-benchmark (bypasses pipeline)
+  patch_comfy_container.sh         Apply the GB10 unified-memory patch to a running container
+  render_svg.py                    Sidecar JSON -> editable SVG
+  build_layout_index.py            Build data/layout_index.jsonl from the template corpus
+  calibrate_capacity_thresholds.py Capacity threshold calibration for retrieval
+  compare_lora.py                  A/B compare two LoRA checkpoints
+  diagnose_retrieval.py            Retrieval debugging
+  eval_layout_fewshot.py           Few-shot layout evaluator
+
+data/
+  layout_index.jsonl               1038-row template index (retrieval corpus)
+  template_ratings.jsonl           Per-template ratings: rejected / preferred / loved
+  layout_pairs.jsonl               Design -> layout training pairs (historic)
+
+docs/
+  comfy-mem.md                     The GB10 unified-memory bug + patch + phase-gated runner
+  comfyui-performance-investigation.md  Day-of investigation note (resolution banner at top)
+  pipeline.md                      Pipeline internals
+  template-selection.md            Retrieval algorithm spec
+  lora-training-and-serving.md     LoRA story (not currently active)
+  backends.md                      Backend notes
+  CHANGELOG.md                     History
 ```
 
+## DGX Spark gotchas
+
+- **Unified memory accounting**: `cudaMemGetInfo` under-reports free memory on GB10 when another CUDA process is resident. ComfyUI will partial-offload models and slow down 2x. Patched via `tools/patch_comfy_container.sh`. Details: `docs/comfy-mem.md`.
+- **Shared SMs**: vLLM and ComfyUI contend on the same GPU. Concurrent work slows ComfyUI. Hence the phase-gated batch runner.
+- **Container memory caps**: `comfyui-spark` is capped at 50 GB (`mem_limit: 50g` in its compose file). vLLM's `--gpu-memory-utilization 0.3` keeps it at ~38 GB. Keeps ~40 GB for host / page cache on a 128 GB box.
+
+## What's retired / on hold
+
+- **LoRA adapters for design + layout**: trained and served historically, but the MoE base model (Qwen3.5-35B-A3B) didn't take the fine-tune cleanly. Both flags default off. Will revisit when MoE training works.
+- **Diffusers image-gen backend**: `generation/background_generation_diffusers.py` kept for reference. Not used.
+- **Old `comfyui-blackwell-docker` container**: replaced by `~/DGX-Spark-ComfyUI/` (CUDA 13.1, PyTorch cu130, SageAttention for sm_121, comfy_kitchen NVFP4 wheel, memory patch baked in).
+- **llama.cpp LLM backend**: code path kept in `utilities/backends.py` but vLLM is the production path now.
+
 ## Notes
-- **LoRA adapter prep**: before loading adapters into vLLM, two post-training steps are required: (1) remap safetensors keys to strip the `model.language_model` VL nesting prefix (see `docs/lora-training-and-serving.md` Problem 3); (2) remove Unsloth-injected fields from `adapter_config.json` (`target_parameters`, `auto_mapping`) — these cause vLLM to load the adapter silently without applying the weights (see Problem 4). Commands are in `claude_commands.md`.
-- **Thinking mode**: the LoRA chat template re-enables thinking by default — all LLM requests include `chat_template_kwargs: {"enable_thinking": false}`
-- **llama.cpp LoRA routing**: LoRAs are loaded at launch with `--lora-init-without-apply`; index 0=image-prompt, 1=layout. Every request explicitly sets all adapters — active one at `scale: 1.0`, all others at `scale: 0.0`. This prevents adapter bleed-through across requests. Base model calls also send all adapters at `0.0`. Implemented in `LlamaCppBackend._lora_field()` (`utilities/backends.py`).
-- **VLM uses the same llama-server instance** as the LLM stages — `--mmproj` is set at launch (`LLAMACPP_MMPROJ`); text-only requests simply don't include an image
-- FLUX output dimensions are rounded to multiples of 8/16 — a 1080x1080 canvas produces a 1072x1072 image; the compositor resizes the text layer to match
-- **Font config**: static `fonts/fonts.conf` points fontconfig at `fonts/font_dir`. `FONTCONFIG_FILE` env var is set before Pango imports. Font library built once per process via `fc-list`, cached in memory and in `fonts/font_info_cache.txt`
-- **Logging**: each job writes a `.log` (verbose, all decisions) and a `.summary.log` (stage timings, visible in admin UI) to `logs/`
+
+- **Thinking mode**: the LoRA chat template re-enabled thinking by default; all LLM requests include `chat_template_kwargs: {"enable_thinking": false}`.
+- **VLM and text requests share one vLLM instance** on port 8005. Vision requests include an image, text-only requests don't.
+- **FLUX output dimensions** are rounded to multiples of 8/16 - a 1080x1080 canvas produces a 1072x1072 image; the compositor resizes the text layer to match.
+- **Font config**: static `fonts/fonts.conf` points fontconfig at `fonts/font_dir`. `FONTCONFIG_FILE` is set before Pango imports. Font library is built once per process via `fc-list`, cached in memory and in `fonts/font_info_cache.txt`.
+- **Logging**: each job writes a verbose `<id>.log` and a stage-timing `<id>.summary.log` to `runs/<stamp>/logs/` (or `logs/` for legacy single-poster runs).
