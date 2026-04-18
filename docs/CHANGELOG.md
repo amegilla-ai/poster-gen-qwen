@@ -1,5 +1,12 @@
 # Amegilla v2 — Changelog & Setup
 
+## 2026-04-18 — DGX Spark ComfyUI container + phase-gated batch runner
+
+- **New ComfyUI container** (`~/DGX-Spark-ComfyUI/`, `comfyui-spark` on port 8188). CUDA 13.1, PyTorch cu130, SageAttention compiled for sm_121, comfy_kitchen NVFP4 wheel. Replaces the older `comfyui-blackwell-docker` setup that hit a model-residency bug on varying prompts.
+- **ComfyUI memory patch** for GB10 unified memory: `comfy/model_management.py::get_free_memory()` swapped from `cudaMemGetInfo` to `psutil.virtual_memory().available`. CUDA under-reports free memory on unified memory when a co-tenant (vLLM) is resident, causing ComfyUI to partial-offload the text encoder unnecessarily. Dockerfile patch documented in `docs/comfy-mem.md`. Before: ~100s per image with visible eviction churn. After: ~19s at 1080x1350.
+- **Phase-gated batch runner** in `tools/batch_briefs.py`, gated behind `PIPELINE_PHASE_GATED=true`. Reorganises multi-brief batches into three phases (design+layout → image gen → finish) so ComfyUI sampling never overlaps with vLLM inference on the shared GPU. Measured 21% faster on a 6-image batch (412s → 325s). Existing interleaved runner remains the default. See `docs/comfy-mem.md` and `docs/pipeline.md` for details.
+- New `Pipeline` methods: `phase_design_and_layout`, `phase_image_gen`, `phase_finish`. Additive only; `Pipeline.generate_batch` is unchanged.
+
 ## What changed from v1
 
 ### 1. Single vLLM server replaces 3 llama.cpp servers

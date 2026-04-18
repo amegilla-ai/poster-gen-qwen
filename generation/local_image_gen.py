@@ -47,17 +47,14 @@ class FluxSchnellImageGen:
         # Node 27: EmptySD3LatentImage (width, height)
         # Node 9: SaveImage (filename_prefix)
         
-        # For Flux2-Klein.json:
-        # Node 75:61: KSamplerSelect
-        # Node 75:62: Flux2Scheduler (steps, width, height)
-        # Node 75:63: CFGGuider
-        # Node 75:64: SamplerCustomAdvanced
-        # Node 75:65: VAEDecode
-        # Node 75:66: EmptyFlux2LatentImage (width, height)
-        # Node 75:68: PrimitiveInt (width)
-        # Node 75:69: PrimitiveInt (height)
-        # Node 75:74: CLIPTextEncode (positive prompt)
-        # Node 75:67: CLIPTextEncode (negative prompt)
+        # For legacy Flux2-Klein (CFGGuider, 75:* ids):
+        # 75:62 Flux2Scheduler (steps, w, h), 75:68/69 PrimitiveInt (w/h),
+        # 75:74 CLIPTextEncode positive, 75:67 CLIPTextEncode negative.
+        #
+        # For NVFP Flux2-Klein (BasicGuider + FluxGuidance, flat ids):
+        # 48 Flux2Scheduler (steps, w, h), 47 EmptyFlux2LatentImage (w, h),
+        # 6 CLIPTextEncode positive, 25 RandomNoise (seed).
+        # No negative-prompt node - BasicGuider path is unconditional.
         
         # Handle FluxSchnell workflow
         if '41' in self.workflow:
@@ -80,46 +77,77 @@ class FluxSchnellImageGen:
             if '9' in self.workflow:
                 self.workflow['9']['inputs']['filename_prefix'] = "poster_gen"
         
-        # Handle Flux2-Klein workflow
+        # Handle legacy Flux2-Klein workflow (CFGGuider layout, 75:* node ids)
         elif '75:62' in self.workflow:
             # Update steps for Flux2
             self.workflow['75:62']['inputs']['steps'] = steps
-            
+
             # For Flux2-Klein, we need to update the width and height values
             # The workflow has hardcoded 1024x1024, but we'll try to override them
             # The nodes 75:68 and 75:69 are PrimitiveInt nodes that set width/height
             # We need to make sure they get the correct values
-            
+
             # Update the width and height primitive values
             if '75:68' in self.workflow:
                 self.workflow['75:68']['inputs']['value'] = width
             if '75:69' in self.workflow:
                 self.workflow['75:69']['inputs']['value'] = height
-                
+
             # Update positive prompt
             if '75:74' in self.workflow:
                 self.workflow['75:74']['inputs']['text'] = prompt
-                
+
             # Update negative prompt (Flux2-Klein has a negative prompt node)
             if '75:67' in self.workflow:
                 base_negative = "text, words, letters, numbers, watermark, signature, writing, signs, labels"
                 self.workflow['75:67']['inputs']['text'] = (
                     f"{negative_prompt}, {base_negative}" if negative_prompt else base_negative
                 )
-                
+
             # Update filename prefix
             if '9' in self.workflow:
                 self.workflow['9']['inputs']['filename_prefix'] = "poster_gen"
+
+        # Handle NVFP layout (BasicGuider + FluxGuidance, flat numeric node ids).
+        # Nodes: 6=positive CLIPTextEncode, 47=EmptyFlux2LatentImage, 48=Flux2Scheduler,
+        # 25=RandomNoise, 26=FluxGuidance, 9=SaveImage.
+        # The NVFP workflow has no negative-prompt node (BasicGuider is unconditional),
+        # so negative_prompt is ignored on this path.
+        elif '48' in self.workflow and self.workflow['48'].get('class_type') == 'Flux2Scheduler':
+            if '48' in self.workflow:
+                self.workflow['48']['inputs']['steps'] = steps
+                self.workflow['48']['inputs']['width'] = width
+                self.workflow['48']['inputs']['height'] = height
+
+            if '47' in self.workflow:
+                self.workflow['47']['inputs']['width'] = width
+                self.workflow['47']['inputs']['height'] = height
+
+            if '6' in self.workflow:
+                self.workflow['6']['inputs']['text'] = prompt
+
+            if '25' in self.workflow:
+                self.workflow['25']['inputs']['noise_seed'] = random.randint(0, 10**15)
+
+            if '9' in self.workflow:
+                self.workflow['9']['inputs']['filename_prefix'] = "poster_gen"
         
-    def set_mask(self, mask_bytes: bytes, filename: str = "text_zone_mask.png"):
+    def set_mask(self, mask_bytes: bytes, filename: str = None):
         """Upload a mask PNG to ComfyUI and patch the regional workflow's
         LoadImage node (id '100') to reference it.
+
+        A unique filename is generated per upload to bypass ComfyUI's
+        LoadImage content cache - reusing a filename causes stale masks
+        across sequential variants even though the disk file is overwritten.
 
         No-op if the current workflow has no node '100' (non-regional workflow).
         """
         if "100" not in self.workflow:
             return
         import requests as _requests
+        import uuid as _uuid
+        if filename is None:
+            filename = f"text_zone_mask_{_uuid.uuid4().hex[:12]}.png"
         files = {"image": (filename, mask_bytes, "image/png")}
         data = {"overwrite": "true"}
         resp = _requests.post(
@@ -129,6 +157,17 @@ class FluxSchnellImageGen:
         uploaded = resp.json()
         uploaded_name = uploaded.get("name", filename)
         self.workflow["100"]["inputs"]["image"] = uploaded_name
+
+    def set_calm_prompt(self, text: str):
+        """Override the regional calm-region prompt (node 102).
+
+        Lets the pipeline tune the in-mask conditioning per variant so the
+        text zones don't all read 'flat uncluttered background' identically.
+        No-op if the current workflow has no node '102'.
+        """
+        if "102" not in self.workflow:
+            return
+        self.workflow["102"]["inputs"]["value"] = text
 
     def send_to_comfyui(self):
         """Send workflow to ComfyUI with error handling and retry logic"""

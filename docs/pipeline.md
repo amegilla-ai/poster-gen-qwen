@@ -314,9 +314,25 @@ design(v0..vN) in parallel -> visual-pick precompute (1 call)
 -> per-variant pipelines in parallel, but image-gen calls are serialized
    via threading.Semaphore(1) because ComfyUI processes one job at a time
 ```
-Each variant's full pipeline (layout fetch -> image gen -> VLM -> typography -> render) runs on its own thread, but `_comfyui_sem.acquire()` wraps the image-gen step so only one ComfyUI job is in flight at a time. CPU-bound stages (typography JSON parsing, rendering) of later variants can overlap with image gen of earlier ones.
+Each variant's full pipeline (layout fetch -> image gen -> VLM -> typography -> render) runs on its own thread, but `_COMFYUI_GLOBAL_LOCK.acquire()` wraps the image-gen step so only one ComfyUI job is in flight at a time. CPU-bound stages (typography JSON parsing, rendering) of later variants can overlap with image gen of earlier ones.
 
 Design tempering for divergent variants: `VARIANT_TEMPERATURES = [0.5, 0.6, 0.7, 0.8, 0.9]` in `pipeline.py`. Each variant's design call uses a progressively higher temperature so the same brief produces different prompts without schema changes.
+
+### Phase-gated batch runner (recommended for multi-brief runs)
+
+Enabled with `PIPELINE_PHASE_GATED=true`. Lives in `tools/batch_briefs.py`, orchestrates phases across **all** briefs rather than per-brief:
+
+```
+phase 1  design + visual-pick      (all briefs × all variants concurrent, vLLM-heavy)
+phase 2  image gen                 (all (brief, variant) pairs STRICTLY SEQUENTIAL)
+phase 3  VLM + typography + render (all variants concurrent, vLLM-heavy)
+```
+
+Motivation: on unified-memory GB10, concurrent vLLM inference and ComfyUI sampling contend on the shared GPU. Interleaving (the default per-brief path) produces ~2× slowdown on ComfyUI once vLLM is busy with other variants' finish stages. Phase-gating keeps each tool on its hot path. Measured 6-image batch: **412s interleaved -> 325s phased (-21%)**, with ComfyUI per-image back to bench speed (~19s vs ~37s contended). Savings scale linearly with batch size.
+
+Surface: three public phase methods on `Pipeline` (`phase_design_and_layout`, `phase_image_gen`, `phase_finish`). The outer orchestrator (`run_batch_phased` in `tools/batch_briefs.py`) builds one `Pipeline` per brief and drives them through the phases. Existing `generate_batch` is untouched; the flag just dispatches to a different batch-level runner.
+
+See `docs/comfy-mem.md` for the underlying GB10 contention analysis.
 
 ---
 
@@ -336,6 +352,7 @@ All in `.env` via `utilities/config.py`:
 | `LAYOUT_INDEX_PATH` | `data/layout_index.jsonl` | Corpus used by both visual-pick and few-shot retrieval |
 | `COMFY_WORKFLOW_REGIONAL` | true | Use regional mask workflow in Stage 3 |
 | `COMFY_USE_NVFP4` | false | Point ComfyUI at the NVFP4 klein UNet (needs FP4-aware loader to actually accelerate) |
+| `PIPELINE_PHASE_GATED` | false | `batch_briefs` uses the phase-gated runner. Recommended for multi-brief runs on GB10; avoids vLLM/ComfyUI GPU contention. See "Phase-gated batch runner" section above. |
 | `ENABLE_VLM` | true | Run Stage 4; skip for speed/lower quality |
 | `PARALLEL_IMAGE_LAYOUT` | true | In non-layout-first mode, run Stage 2 and 3 concurrently |
 | `ENABLE_CACHE` | true | Cache LLM calls in `.cache/llm/` by prompt hash |

@@ -92,6 +92,18 @@ When generating multiple variants:
 
 Sequential image gen was chosen over batched forward pass to avoid OOM on 128GB unified memory — vLLM holds ~50% VRAM and a batched diffusers call multiplies peak activations by N.
 
+### Phase-gated batch runner (recommended for multi-brief runs)
+
+For `tools/batch_briefs.py` runs spanning multiple briefs, a phase-gated runner is available behind `PIPELINE_PHASE_GATED=true` (see `docs/comfy-mem.md` for background). It reorganises the work into three discrete phases across *all* briefs:
+
+1. **Design + visual-pick layout** — concurrent across briefs; vLLM-heavy, ComfyUI idle
+2. **Image generation** — strictly sequential across all (brief, variant) pairs so ComfyUI runs uncontended
+3. **VLM + typography + render** — concurrent across all variants; vLLM-heavy, ComfyUI done
+
+**Why**: on unified-memory GB10, concurrent vLLM inference and ComfyUI sampling contend for the same GPU; interleaving them makes ComfyUI ~2× slower per image. Phase-gating keeps each tool on its hot path. On a 6-image batch we measured **412s → 325s (-21%)**, with ComfyUI per-image time returning to single-process bench speed (19s vs 37s contended). Savings scale linearly with batch size.
+
+Existing paths are untouched. With the flag off (default), `batch_briefs` uses the original interleaved runner.
+
 ## Setup
 
 ### Requirements
@@ -165,6 +177,7 @@ LAYOUT_VISUAL_PICK_ENABLED=true          # default layout path; false falls thro
 LAYOUT_VISUAL_PICK_USE_VLM=true          # false skips the multimodal ranking call (~5s faster, uses retrieval order)
 LAYOUT_FEWSHOT_ENABLED=false             # fallback sub-path: retrieves K examples for the LLM to learn from
 COMFY_WORKFLOW_REGIONAL=false            # true routes image gen through the regional workflow with a text-zone mask
+PIPELINE_PHASE_GATED=false               # true: batch_briefs runs design+layout / image-gen / finish as explicit phases across all briefs. Avoids GPU contention between vLLM and ComfyUI on unified memory. Recommended for multi-brief runs. See docs/comfy-mem.md.
 
 # Token limits
 TYPOGRAPHY_MAX_TOKENS=2000

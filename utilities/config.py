@@ -102,6 +102,13 @@ COMFY_WORKFLOW_REGIONAL = os.getenv("COMFY_WORKFLOW_REGIONAL", "false").lower() 
 # Requires Blackwell GPU + ComfyUI with NVFP4 support.
 COMFY_USE_NVFP4 = os.getenv("COMFY_USE_NVFP4", "false").lower() == "true"
 
+# When true, runs the ComfyUI batch in explicit phases (all image gen first,
+# then all VLM+typography+render concurrently on vLLM) rather than interleaving
+# per-variant. Avoids GPU contention between ComfyUI sampling and vLLM stages
+# on unified memory (GB10). Wins on batches of 2+ variants. Default off until
+# validated end-to-end.
+PIPELINE_PHASE_GATED = os.getenv("PIPELINE_PHASE_GATED", "false").lower() == "true"
+
 # ── Image generation ──
 IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "comfyui")  # "comfyui" | "diffusers"
 COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")

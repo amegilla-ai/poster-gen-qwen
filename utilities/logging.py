@@ -1,7 +1,21 @@
+import os
 from datetime import datetime
 from pathlib import Path
 
-LOG_DIR = Path(__file__).parent.parent / "logs"
+# Read POSTER_LOG_DIR on every call (not at import time) so that batch
+# runners can set the env var late and still redirect logs per-run.
+# Default falls back to <project>/logs.
+_DEFAULT_LOG_DIR = Path(__file__).parent.parent / "logs"
+
+
+def _current_log_dir() -> Path:
+    return Path(os.environ.get("POSTER_LOG_DIR") or _DEFAULT_LOG_DIR)
+
+
+# Kept for backwards compatibility with any external import.
+# Note: this is a snapshot at import time; prefer _current_log_dir() for
+# calls made AFTER the env var may have been set.
+LOG_DIR = _current_log_dir()
 
 
 def _config_summary() -> str:
@@ -31,8 +45,8 @@ def _config_summary() -> str:
 def log_config_with_refine(id: str, refine_iterations: int):
     """Append refine_iterations to an already-started log."""
     import os
-    log_file = LOG_DIR / f"{id}.log"
-    summary_file = LOG_DIR / f"{id}.summary.log"
+    log_file = _current_log_dir() /f"{id}.log"
+    summary_file = _current_log_dir() /f"{id}.summary.log"
     line = f"  Refine passes: {refine_iterations}\n"
     with open(log_file, 'a') as f:
         f.write(line)
@@ -41,15 +55,15 @@ def log_config_with_refine(id: str, refine_iterations: int):
 
 
 def start_log(id: str):
-    LOG_DIR.mkdir(exist_ok=True)
-    log_file = LOG_DIR / f"{id}.log"
+    _current_log_dir().mkdir(exist_ok=True)
+    log_file = _current_log_dir() /f"{id}.log"
     if not log_file.exists():
         config = _config_summary()
         log_file.write_text(
             f'{datetime.now().strftime("%Y-%m-%d %H:%M:%S")} Pipeline {id} started.\n'
             f'Config:\n{config}\n'
         )
-    summary_file = LOG_DIR / f"{id}.summary.log"
+    summary_file = _current_log_dir() /f"{id}.summary.log"
     config = _config_summary()
     summary_file.write_text(
         f'[{datetime.now().strftime("%H:%M:%S")}] Pipeline {id[:8]} started\n'
@@ -58,7 +72,7 @@ def start_log(id: str):
 
 
 def log(id: str, message: str, variant: int | None = None):
-    log_file = LOG_DIR / f"{id}.log"
+    log_file = _current_log_dir() /f"{id}.log"
     prefix = f"[v{variant}] " if variant is not None else ""
     with open(log_file, 'a') as f:
         f.write(f'{datetime.now()}: {prefix}{message}\n')
@@ -66,7 +80,7 @@ def log(id: str, message: str, variant: int | None = None):
 
 def summary_log(id: str, message: str, variant: int | None = None):
     """Write a short event to the summary log — shown in admin UI."""
-    summary_file = LOG_DIR / f"{id}.summary.log"
+    summary_file = _current_log_dir() /f"{id}.summary.log"
     prefix = f"[v{variant}] " if variant is not None else ""
     with open(summary_file, 'a') as f:
         f.write(f'[{datetime.now().strftime("%H:%M:%S")}] {prefix}{message}\n')

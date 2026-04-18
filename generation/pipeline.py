@@ -23,9 +23,18 @@ from utilities.logging import start_log, log, summary_log
 
 logger = logging.getLogger(__name__)
 
+# Process-wide lock around ComfyUI submissions. ComfyUI executes one graph
+# at a time, so any two image-gen calls (across briefs, across variants,
+# across Pipeline instances) must serialize. LLM / VLM / typography are
+# NOT locked - vLLM handles its own concurrency up to VLLM_MAX_NUM_SEQS.
+# Must be module-level so all Pipeline instances in the same Python process
+# share it; the per-batch Semaphore in generate_batch only covers one brief.
+import threading as _threading
+_COMFYUI_GLOBAL_LOCK = _threading.Semaphore(1)
+
 # Each variant gets a progressively higher temperature so LoRA 1 explores different
 # visual directions from the same input — no extra fields injected into the schema.
-VARIANT_TEMPERATURES = [0.5, 0.6, 0.7, 0.8, 0.9]
+VARIANT_TEMPERATURES = [0.7, 0.9, 1.1, 1.2, 1.3]
 
 # VLM is allowed to shift a bbox up to this fraction of the canvas (per side).
 # Moves beyond this are rejected and the original template bbox is kept.
@@ -333,10 +342,87 @@ class Pipeline:
                 log(self.id, f"Traceback:\n{traceback.format_exc()}")
                 self._visual_pick_layouts = None
 
-        _comfyui_sem = threading.Semaphore(1)
+        # ComfyUI serialization is handled process-wide by _COMFYUI_GLOBAL_LOCK
+        # inside _stage_image_generation - no per-batch semaphore needed.
         results = {}
         with ThreadPoolExecutor(max_workers=num_variants) as pool:
-            futures = {pool.submit(self._generate_single_variant, designs[i], i, output_path, _comfyui_sem): i for i in range(num_variants)}
+            futures = {pool.submit(self._generate_single_variant, designs[i], i, output_path): i for i in range(num_variants)}
+            for f in as_completed(futures):
+                idx = futures[f]
+                try:
+                    path = f.result()
+                    results[idx] = path
+                    summary_log(self.id, f"Variant {idx} done → {path}")
+                    if on_variant_done:
+                        on_variant_done(idx, str(path))
+                except Exception as e:
+                    logger.error(f"Variant {idx} failed: {e}")
+                    summary_log(self.id, f"Variant {idx} failed: {e}")
+                    results[idx] = None
+        return results
+
+    # ── Phase-gated API (for batch-level orchestration in tools/batch_briefs.py) ──
+    #
+    # These split generate_batch into three discrete phases so an outer
+    # orchestrator can run all briefs' design/layout concurrently, all image
+    # gen across briefs serially (ComfyUI uncontended), and all finish stages
+    # concurrently. Existing generate_batch remains the default path.
+
+    def phase_design_and_layout(self, num_variants):
+        """Run the design + visual-pick precompute phase only. vLLM-heavy.
+
+        Returns (designs, layouts) dicts keyed by variant index. Safe to call
+        from a worker thread in an outer ThreadPoolExecutor.
+        """
+        start_log(self.id)
+        if hasattr(self, 'refine_iterations'):
+            from utilities.logging import log_config_with_refine
+            log_config_with_refine(self.id, self.refine_iterations)
+        log(self.id, f"[phased] Batch: {num_variants} variants")
+        summary_log(self.id, f"[phased] Batch: {num_variants} variants")
+
+        self._stage("design")
+        with ThreadPoolExecutor(max_workers=num_variants) as pool:
+            futures = {pool.submit(self._stage_design_variant, i): i for i in range(num_variants)}
+            designs = {}
+            for f in as_completed(futures):
+                designs[futures[f]] = f.result()
+
+        self._stage("image_layout")
+        self._visual_pick_layouts = None
+        from utilities import config as _cfg
+        if _cfg.LAYOUT_VISUAL_PICK_ENABLED:
+            try:
+                self._visual_pick_layouts = self._precompute_visual_pick(
+                    designs, num_variants)
+            except Exception as e:
+                import traceback
+                log(self.id, f"Layout visual-pick precompute failed: {e}")
+                log(self.id, f"Traceback:\n{traceback.format_exc()}")
+                self._visual_pick_layouts = None
+
+        layouts = {i: self._stage_layout(designs[i], i) for i in range(num_variants)}
+        return designs, layouts
+
+    def phase_image_gen(self, designs, layouts, variant_idx):
+        """Run ONE variant's image gen. Meant to be called by the orchestrator
+        sequentially across (brief, variant) pairs so ComfyUI runs uncontended.
+        """
+        poster_data = {**self.poster_input, **designs[variant_idx], **layouts[variant_idx]}
+        return self._stage_image_generation(poster_data, variant=variant_idx)
+
+    def phase_finish(self, designs, layouts, bgs, output_path, on_variant_done=None):
+        """Run VLM + typography + render + compose for every variant,
+        concurrently. Returns results dict keyed by variant idx.
+        """
+        num_variants = len(designs)
+        results = {}
+        with ThreadPoolExecutor(max_workers=num_variants) as pool:
+            futures = {
+                pool.submit(self._finish_variant, designs[i], layouts[i], bgs[i],
+                            i, output_path): i
+                for i in range(num_variants)
+            }
             for f in as_completed(futures):
                 idx = futures[f]
                 try:
@@ -363,28 +449,22 @@ class Pipeline:
             design["style_tags"] = user_tags
         return design
 
-    def _generate_single_variant(self, design, variant_idx, output_path, comfyui_sem=None):
+    def _generate_single_variant(self, design, variant_idx, output_path):
+        # ComfyUI serialization is handled inside _stage_image_generation by
+        # _COMFYUI_GLOBAL_LOCK (module-level). No per-call semaphore needed.
         if LAYOUT_FIRST_ENABLED:
             # Layout resolves first (cheap; often cached by _precompute_visual_pick),
             # then image gen can see the chosen template's bboxes.
             layout = self._stage_layout(design, variant_idx)
-            if comfyui_sem:
-                with comfyui_sem:
-                    bg = self._stage_image_generation(
-                        {**self.poster_input, **design, **layout}, variant=variant_idx)
-            else:
-                bg = self._stage_image_generation(
-                    {**self.poster_input, **design, **layout}, variant=variant_idx)
+            bg = self._stage_image_generation(
+                {**self.poster_input, **design, **layout}, variant=variant_idx)
         else:
-            # Layout can run immediately; image gen waits for ComfyUI semaphore
+            # Layout can run immediately; image gen acquires the global lock.
             with ThreadPoolExecutor(max_workers=2) as pool:
                 layout_f = pool.submit(self._stage_layout, design, variant_idx)
-                def _image_gen():
-                    if comfyui_sem:
-                        with comfyui_sem:
-                            return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
-                    return self._stage_image_generation({**self.poster_input, **design}, variant=variant_idx)
-                img_f = pool.submit(_image_gen)
+                img_f = pool.submit(
+                    self._stage_image_generation,
+                    {**self.poster_input, **design}, variant_idx)
                 bg = img_f.result()
                 layout = layout_f.result()
         return self._finish_variant(design, layout, bg, variant_idx, output_path)
@@ -598,24 +678,36 @@ class Pipeline:
         # a greyscale mask of the text zones and submit the regional workflow.
         workflow = "Flux2-Klein-4B.json"
         mask_bytes = None
+        calm_prompt = None
         elements = poster_data.get("elements") or []
         if COMFY_WORKFLOW_REGIONAL and LAYOUT_FIRST_ENABLED and elements:
             try:
-                from generation.text_zone_mask import build_mask
+                from generation.text_zone_mask import build_mask, build_calm_prompt
                 mask_bytes = build_mask(elements, canvas["width"], canvas["height"])
+                calm_prompt = build_calm_prompt(poster_data)
                 workflow = "Flux2-Klein-4B-Regional-NVFP4.json" if COMFY_USE_NVFP4 else "Flux2-Klein-4B-Regional.json"
                 log(self.id, f"{v}Regional mask built ({len(mask_bytes)} bytes) - using regional workflow")
+                log(self.id, f"{v}Regional calm prompt: {calm_prompt}")
             except Exception as e:
                 log(self.id, f"{v}Regional mask build failed: {e} - falling back to non-regional workflow")
                 mask_bytes = None
+                calm_prompt = None
                 workflow = "Flux2-Klein-4B.json"
 
-        self.bg_generator.submit_job(
-            prompt, width=canvas["width"], height=canvas["height"],
-            workflow_path=workflow, negative_prompt=negative_prompt,
-            mask_bytes=mask_bytes,
-        )
-        result = self.bg_generator.wait_for_completion(timeout=600)
+        # Process-wide lock: serialise ComfyUI submissions across every
+        # Pipeline instance, brief and variant. Other stages (design, VLM,
+        # typography) do NOT hold this lock - they run in parallel via vLLM.
+        t_wait = time.time()
+        with _COMFYUI_GLOBAL_LOCK:
+            wait_s = time.time() - t_wait
+            if wait_s > 0.5:
+                log(self.id, f"{v}ComfyUI lock waited {wait_s:.1f}s before acquiring")
+            self.bg_generator.submit_job(
+                prompt, width=canvas["width"], height=canvas["height"],
+                workflow_path=workflow, negative_prompt=negative_prompt,
+                mask_bytes=mask_bytes, calm_prompt=calm_prompt,
+            )
+            result = self.bg_generator.wait_for_completion(timeout=600)
         elapsed = time.time() - t0
         log(self.id, f"{v}Image generation: done in {elapsed:.1f}s")
         summary_log(self.id, f"{v}Image gen: done in {elapsed:.1f}s")

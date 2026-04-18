@@ -97,3 +97,70 @@ def build_mask(elements: List[dict], width: int, height: int,
     buf = BytesIO()
     mask.save(buf, format="PNG")
     return buf.getvalue()
+
+
+# Base calm-region phrases - always on, keep text zones legible.
+_CALM_BASE = "calm negative space, low visual detail, uncluttered"
+
+# Per-tag texture/surface hints. Style-ish tags inflect the background so it
+# matches the subject aesthetic instead of every variant reading identical.
+_CALM_TEXTURES = {
+    "art_nouveau":       "soft ornamental wash with muted organic texture",
+    "art_deco":          "smooth geometric field with subtle metallic sheen",
+    "bauhaus":           "flat primary-tinted plane, crisp edges",
+    "constructivism":    "stark poster-paper plane, restrained block colour",
+    "futurism":          "subtle speed-line haze, faint gradient",
+    "de_stijl":          "flat orthogonal colour field",
+    "minimalist":        "pure flat plane, single tone",
+    "psychedelic":       "soft gradient wash with faint organic swirl",
+    "pop_art":           "flat saturated plane, subtle halftone hint",
+    "swiss":             "flat white-space, quiet uncluttered surface",
+    "wpa_style":         "textured stone or poster-paper surface, muted",
+    "letterpress":       "hand-inked paper texture, subtle fibres",
+    "screen_print":      "flat ink field with slight registration grain",
+    "lithograph":        "soft stone-print texture, low contrast",
+    "japanese_woodblock":"soft washi paper texture, muted wash",
+    "mid_century_modern":"flat textured paper, subtle mid-tone",
+    "vintage":           "aged paper surface, soft foxing",
+    "retro":             "muted faded plane with subtle grain",
+    "editorial":         "clean newsprint surface, soft tone",
+    "cinematic":         "soft filmic wash, quiet negative space",
+    "vaporwave":         "pastel gradient haze, subtle grid fade",
+    "surrealism":        "dreamy soft wash with faint atmospheric blur",
+    "maximalist":        "calm ornament-light plane (sparser than elsewhere)",
+}
+
+# Palette/tone modifiers tacked on at the end.
+_CALM_TONE = {
+    "warm":    "warm muted undertone",
+    "cool":    "cool muted undertone",
+    "neutral": "neutral mid-tone undertone",
+}
+
+
+def build_calm_prompt(poster_data: dict) -> str:
+    """Compose a style-aware calm-region prompt for the regional workflow.
+
+    Draws on the design's style_tags (for texture/surface language) and the
+    palette's background_tone (for warmth). Output is short - 1 sentence -
+    so FLUX weights the subject prompt more than the calm wording.
+
+    Returns a single-line string suitable for CLIPTextEncode node 102.
+    """
+    tags = poster_data.get("style_tags") or []
+    palette = poster_data.get("palette") or {}
+    tone = str(palette.get("background_tone") or "").lower()
+
+    parts = [_CALM_BASE]
+
+    for t in tags:
+        hint = _CALM_TEXTURES.get(str(t).lower())
+        if hint:
+            parts.append(hint)
+            break  # one texture hint is enough; avoid contradictory stacks
+
+    tone_part = _CALM_TONE.get(tone)
+    if tone_part:
+        parts.append(tone_part)
+
+    return ", ".join(parts)

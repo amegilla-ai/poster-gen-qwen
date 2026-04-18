@@ -1,5 +1,117 @@
 # Commands
 
+## New ComfyUI container (DGX-Spark-ComfyUI) [2026-04-18]
+
+New container `comfyui-spark` on port 8188 built from `~/DGX-Spark-ComfyUI/`. CUDA 13.1, PyTorch cu130, SageAttention compiled for sm_121, comfy_kitchen NVFP4 wheel.
+
+Smoke test - single NVFP4 job, 512x512, 5 steps:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && python -m tools.comfy_bench --url http://127.0.0.1:8188 --weights nvfp4 --repeats 1 --width 512 --height 512 --steps 5
+```
+
+Residency test T2 - NVFP4, 3 repeats, varying prompts (reproduces the bug that hung the old container):
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && python -m tools.comfy_bench --url http://127.0.0.1:8188 --weights nvfp4 --repeats 3 --vary-prompts
+```
+
+Container lifecycle:
+
+```bash
+cd /home/haidij/DGX-Spark-ComfyUI && docker compose up -d
+cd /home/haidij/DGX-Spark-ComfyUI && docker compose down
+docker logs -f comfyui-spark
+```
+
+## Phase-gated batch runner [2026-04-18]
+
+Recommended for multi-brief runs on unified-memory GB10. Runs design+layout, image gen, and finish stages as three phases across all briefs so ComfyUI sampling never overlaps with vLLM inference. Measured 21% faster on a 6-image batch (412s → 325s).
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && PIPELINE_PHASE_GATED=true python -m tools.batch_briefs test_posters/*.json --variants 2 --workers 3
+```
+
+Or export the flag once per shell session:
+
+```bash
+export PIPELINE_PHASE_GATED=true
+python -m tools.batch_briefs test_posters/*.json --variants 2 --workers 3
+```
+
+Existing interleaved runner remains the default (flag off). See `docs/comfy-mem.md` for the full rationale.
+
+## ComfyUI diagnostics [2026-04-17]
+
+Image-gen stage now subscribes to ComfyUI's websocket and reports per-job:
+queue-wait, execution time, step count, per-step ms, canvas. Printed on stdout.
+
+To also dump every ComfyUI event to `<run_dir>/logs/comfyui_events_<id>.jsonl`:
+
+```bash
+COMFY_DEBUG_EVENTS=1 python -m tools.batch_briefs test_posters/*.json --variants 3
+```
+
+## Batch run briefs [2026-04-17]
+
+Each run creates `runs/<YYYY-MM-DD_HHMM>/` containing `logs/`, `posters/`, `manifest.jsonl`, and `summary.md` (with per-stage timing rollup).
+
+Run all test_posters, 3 variants each, 5 concurrent:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && python -m tools.batch_briefs test_posters/*.json --variants 3 --workers 5
+```
+
+Run a subset:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && python -m tools.batch_briefs test_posters/tokyo_ramen.json test_posters/orchid-bauhaus.json --variants 3 --workers 5
+```
+
+Named experiment dir:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && source /home/haidij/Projects/.venv/bin/activate && python -m tools.batch_briefs test_posters/*.json --variants 3 --workers 5 --run-dir runs/nvfp4_tuning
+```
+
+## Container logs [2026-04-17]
+
+Tail vLLM (Qwen3.5-35B-A3B-FP8) live:
+
+```bash
+docker logs -f vllm-server-a3b
+```
+
+Last 100 lines only:
+
+```bash
+docker logs --tail 100 vllm-server-a3b
+```
+
+Tail ComfyUI blackwell docker (port 8189) live:
+
+```bash
+docker logs -f comfyui
+```
+
+Restart the blackwell container after .env changes:
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose up -d --force-recreate
+```
+
+Stop the blackwell container and free GPU memory:
+
+```bash
+cd ~/comfyui-blackwell-docker && docker compose down
+```
+
+Verify GPU is clear after stop:
+
+```bash
+nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
+```
+
 ## FLUX speed experiments [2026-04-17]
 
 Restart ComfyUI with caching enabled (keeps Qwen 4B text encoder + UNet resident between gens). Kill current process first (Ctrl-C in its terminal), then:
