@@ -17,3 +17,5 @@ ui/rendered
 /test_posters
 /tests
 /models
+/runs
+/.claude
