@@ -203,57 +203,60 @@ Each run creates `runs/<YYYY-MM-DD_HHMM>/` containing `logs/`, `posters/`, `mani
 
 ### Brief JSON format
 
-A brief is a single JSON object describing the poster to generate. Used by both `tools/batch_briefs.py` and the UI's `/upload-json` route. Example:
+A brief is a single JSON object that carries the same data the UI wizard collects step-by-step. Used by:
+
+- `tools/batch_briefs.py` for command-line batches
+- the UI's `/upload-json` route to skip the wizard
+
+Both paths build the same internal object and hand it to the same `Pipeline` constructor, so a brief that works in batch works in upload-json and vice versa.
+
+Example (what the UI produces, and what a hand-authored brief should match):
 
 ```json
 {
   "poster_id": "test-tide-turns-001",
   "canvas": {"width": 1080, "height": 1350, "orientation": "portrait"},
-  "background_description": "Textured linocut print of crashing ocean waves under a grey sky, hand-carved relief lines, off-white and deep navy, raw paper grain",
   "style": {
     "poster_style": ["Block Print", "Nautical"],
-    "design_context": "Rough hand-printed feel, heavy contrast, negative space at the top third for type"
+    "design_context": "Base Style: <from selected movement's visual_prompt>\nTypography Requirements: <typography_prompt> <text_style>\nCustom User Notes: <free-text direction>"
   },
+  "background_description": "Textured linocut print of crashing ocean waves under a grey sky, hand-carved relief lines, off-white and deep navy, raw paper grain",
   "elements": [
-    {"order": 0, "role": "headline",   "text": "THE TIDE TURNS",                                          "word_count": 3,  "chars_count": 14, "lines": 1},
-    {"order": 1, "role": "subheading", "text": "A documentary film",                                      "word_count": 3,  "chars_count": 19, "lines": 1},
-    {"order": 2, "role": "body",       "text": "Premieres at the Harbor Theatre, Friday October 4 at 8pm", "word_count": 9, "chars_count": 56, "lines": 2},
-    {"order": 3, "role": "tagline",    "text": "Tickets $12 at the door",                                 "word_count": 5,  "chars_count": 24, "lines": 1}
+    {"order": 0, "role": "headline",   "text": "THE TIDE TURNS"},
+    {"order": 1, "role": "subheading", "text": "A documentary film"},
+    {"order": 2, "role": "body",       "text": "Premieres at the Harbor Theatre, Friday October 4 at 8pm"},
+    {"order": 3, "role": "tagline",    "text": "Tickets $12 at the door"}
   ]
 }
 ```
 
-#### Top-level fields
+#### Fields
 
-| Field | Required | Notes |
-|---|---|---|
-| `poster_id` | optional | Deterministic id for outputs. If omitted, `batch_briefs` fills in `<filename-stem>_<uuid8>`. |
-| `canvas` | yes | Target canvas. `width` and `height` in pixels. `orientation` is informational (`portrait` / `landscape` / `square`). FLUX rounds dimensions to multiples of 8 / 16; the compositor resizes the text layer to match. |
-| `background_description` | yes | Natural-language description of the background you want. Fed into stage 1 (design) along with the style. Can be terse or rich; 30-60 words is a good range. |
-| `style` | yes | Visual direction. |
-| `style.poster_style` | yes | List of style-movement tags (`Bauhaus`, `WPA`, `Art Deco`, `Minimalist`, `Swiss`, ...). Normalised to snake_case internally. Drives visual-pick retrieval and the design prompt. Empty list is allowed but weakens retrieval. |
-| `style.design_context` | optional | Free-text note about mood / palette / composition. Concatenated into the design prompt; useful for steering when style tags alone feel blunt. |
-| `elements` | yes | Ordered list of text elements to place. Retrieval's capacity-assignment stage maps each element onto a template slot that can hold it. |
+| Field | Required | Source in UI | Notes |
+|---|---|---|---|
+| `poster_id` | optional | generated uuid | Deterministic id for outputs. `batch_briefs` fills in `<filename-stem>_<uuid8>` if missing. |
+| `canvas.width` / `canvas.height` | yes | Size step (preset or custom) | Pixels. FLUX rounds to multiples of 8/16; the compositor resizes the text layer to match. |
+| `canvas.orientation` | yes | derived from dimensions | `portrait` / `landscape` / `square`. Informational. |
+| `style.poster_style` | yes | Style step (checkbox gallery) | List of style-movement names, e.g. `["Bauhaus", "Minimalist"]`. Normalised to snake_case internally. Drives retrieval and the design prompt. |
+| `style.design_context` | optional | built from the chosen movement's `visual_prompt` + `typography_prompt` + user text-style note + free-text | Concatenated into the design prompt. If you hand-author, a plain free-text paragraph about mood / palette / composition is fine. |
+| `background_description` | yes | Describe step | Natural-language description of the background image you want (no text in it - text lands later). 30-60 words is a good range. |
+| `elements[].order` | yes | position in list | 0-indexed, unique per element. |
+| `elements[].role` | yes | Text step (role-labelled fields) | One of `headline`, `subheading`, `body`, `tagline`. |
+| `elements[].text` | yes | Text step | The actual copy. |
+| `elements[].word_count` | optional | auto-computed from `text` | Used by retrieval's capacity fit. |
+| `elements[].chars_count` | optional | auto-computed from `text` | Retrieval's primary capacity signal. |
+| `elements[].lines` | optional | auto-computed from newlines in `text` | Used in capacity relaxation passes. |
 
-#### Element fields
+The UI auto-fills `word_count` / `chars_count` / `lines` from the element text. Hand-authored briefs can omit them; the pipeline treats missing counts as 0 / 1 defaults.
 
-| Field | Required | Notes |
-|---|---|---|
-| `order` | yes | 0-indexed position in the list. Must be unique per element. |
-| `role` | yes | One of `headline`, `subheading`, `body`, `tagline`. Drives slot matching, font selection, and rating. |
-| `text` | yes | The actual copy. |
-| `word_count` | yes | Number of space-separated words. Used by retrieval capacity fit. |
-| `chars_count` | yes | Character count (including spaces). Retrieval's primary capacity signal. |
-| `lines` | yes | Expected number of rendered lines for this element. Used in capacity relaxation passes. |
-
-Canonical role order when present: `headline`, `subheading`, `body`, `tagline`. Any single role can be omitted, but mismatch between `elements` and the template library will make retrieval harder.
+Any single role can be omitted but mismatch between `elements` and the template corpus makes retrieval harder. Canonical order: `headline`, `subheading`, `body`, `tagline`.
 
 #### Tips
 
-- Keep element text counts honest — an over-stated `chars_count` will cause retrieval to shortlist templates whose slots are too big and under-use the canvas.
-- `background_description` should describe the background you want _without_ text in it; text is placed in later stages. Phrases like "negative space at the top third for type" in `design_context` help the design prompt leave room for the text layer.
-- More than one style tag is fine and often better; visual-pick's cascade walks the overlap threshold down to 0 so extra tags don't starve retrieval.
-- See `test_posters/*.json` for more worked examples across different canvases, roles, and styles.
+- `background_description` should describe the background you want _without_ text in it. Text is placed in later stages. Phrases like "negative space at the top third for type" in `design_context` steer the design prompt to leave room.
+- More than one style tag is fine and often better; the retrieval cascade walks the overlap threshold down to 0 so extra tags don't starve candidates.
+- When authoring a brief outside the UI, the safest set of `poster_style` values is the `STYLES[*].name` list in `ui/config.py`.
+- `test_posters/*.json` has worked examples across different canvases, roles, and styles.
 
 ### Environment variables
 
@@ -404,7 +407,7 @@ docs/
 ## DGX Spark gotchas
 
 - **Unified memory accounting**: `cudaMemGetInfo` under-reports free memory on GB10 when another CUDA process is resident. ComfyUI will partial-offload models and slow down 2x. Patched via `tools/patch_comfy_container.sh`. Details: `docs/comfy-mem.md`.
-- **Shared SMs**: vLLM and ComfyUI contend on the same GPU. Concurrent work slows ComfyUI. Hence the phase-gated batch runner.
+- **GPU contention with vLLM**: vLLM and ComfyUI share the same GPU. When both are computing concurrently, ComfyUI per-image time roughly doubles (~17s alone -> ~37s while vLLM is busy on the same host). Memory is not the cause - the psutil patch above handles residency correctly - and we have not pinpointed which specific shared resource (kernel scheduling, memory bandwidth, context-switch overhead) dominates. The phase-gated batch runner sidesteps it by never running both at the same time.
 - **Container memory caps**: `comfyui-spark` is capped at 50 GB (`mem_limit: 50g` in its compose file). vLLM's `--gpu-memory-utilization 0.3` keeps it at ~38 GB. Keeps ~40 GB for host / page cache on a 128 GB box.
 
 ## What's retired / on hold
