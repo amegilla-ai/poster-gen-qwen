@@ -2,6 +2,8 @@
 import re
 import json
 
+from utilities.config import no_think_suffix
+
 
 class DesignPredictor:
     def __init__(self, client, prompts_dir, model=None):
@@ -12,7 +14,7 @@ class DesignPredictor:
     def predict_design(self, poster_input, temperature=0.8, **kwargs):
         from utilities.config import DESIGN_TOP_P, DESIGN_TOP_K, DESIGN_MAX_TOKENS, DESIGN_PRESENCE_PENALTY
         prompt = (self.prompts_dir / "1_design_prompt.txt").read_text(encoding="utf-8")
-        user_message = prompt + "\n\nINPUT:\n" + json.dumps(poster_input, indent=2) + " /no_think"
+        user_message = prompt + "\n\nINPUT:\n" + json.dumps(poster_input, indent=2) + no_think_suffix()
         response = self.client.generate(
             prompt=user_message, model=self.model,
             system_prompt="You are a poster design engine. Respond in English only. Output ONLY valid JSON.",
@@ -20,7 +22,13 @@ class DesignPredictor:
             max_tokens=DESIGN_MAX_TOKENS, presence_penalty=DESIGN_PRESENCE_PENALTY,
             **kwargs,
         )
-        return self.client.parse_json_response(response)
+        try:
+            return self.client.parse_json_response(response, stage="design")
+        except ValueError as e:
+            # Design is too central to silently empty-out. Re-raise so the
+            # pipeline stops this variant cleanly rather than producing a
+            # poster with no style_tags / palette / image prompt.
+            raise RuntimeError(f"Design stage produced unparseable JSON: {e}") from e
 
 
 class LayoutPredictor:
@@ -78,13 +86,18 @@ class LayoutPredictor:
         }
 
         prompt = (self.prompts_dir / "2_layout_prompt.txt").read_text(encoding="utf-8")
-        user_message = prompt + "\n\nINPUT:\n" + json.dumps(combined, indent=2) + " /no_think"
+        user_message = prompt + "\n\nINPUT:\n" + json.dumps(combined, indent=2) + no_think_suffix()
         response = self.client.generate(
             prompt=user_message, model=self.model,
             temperature=LAYOUT_TEMPERATURE, top_p=LAYOUT_TOP_P, top_k=LAYOUT_TOP_K,
             max_tokens=LAYOUT_MAX_TOKENS,
         )
-        layout_elements = self.client.parse_json_response(response).get("elements", [])
+        try:
+            layout_elements = self.client.parse_json_response(response, stage="layout-fallback").get("elements", [])
+        except ValueError:
+            # Layout fallback path - if it fails, visual-pick retrieval already
+            # ran; caller treats layout_elements as empty and continues.
+            layout_elements = []
 
         # Re-insert text from original elements (matched by order)
         text_by_order = {e.get("order", i): e.get("text", "") for i, e in enumerate(elements)}

@@ -137,3 +137,4 @@ Rules:
 - color values must be floats 0.0–1.0.
 - effects may be an empty object {} if no effects are needed.
 - Output nothing after the closing brace of the JSON object.
+- Every field inside each element must be a valid JSON key/value pair. Do NOT prefix lines with dashes, bullets, or YAML-style list markers inside the JSON body. The JSON object itself follows strict JSON syntax only.

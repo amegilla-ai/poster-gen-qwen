@@ -62,7 +62,7 @@ class VLLMBackend(LLMBackend):
 
     def build_payload(self, model, messages, temperature, top_p, top_k,
                       max_tokens, presence_penalty, repetition_penalty) -> dict:
-        return {
+        payload = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
@@ -71,20 +71,25 @@ class VLLMBackend(LLMBackend):
             "presence_penalty": presence_penalty,
             "repetition_penalty": repetition_penalty,
             "extra_body": {"top_k": top_k},
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        # enable_thinking is Qwen3-specific; other families reject or warn on it
+        if os.getenv("LLM_FAMILY", "qwen").lower() == "qwen":
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        return payload
 
     def build_vision_payload(self, model, messages, temperature, top_p, top_k,
                              max_tokens) -> dict:
-        return {
+        payload = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
             "top_p": top_p,
             "max_tokens": max_tokens,
             "extra_body": {"top_k": top_k},
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        if os.getenv("LLM_FAMILY", "qwen").lower() == "qwen":
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        return payload
 
     def start(self):
         from utilities.start_models import _start_vllm_terminal

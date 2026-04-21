@@ -120,7 +120,17 @@ class LLMClient:
             self.completion_tokens += u.get("completion_tokens", 0)
         return result["choices"][0]["message"]["content"]
 
-    def parse_json_response(self, response: str) -> Dict[str, Any]:
+    def parse_json_response(self, response: str, *, stage: str = "unknown") -> Dict[str, Any]:
+        """Extract and parse a JSON object from an LLM response.
+
+        Raises ValueError on parse failure. Callers catch and decide on a
+        stage-appropriate fallback (design/vlm/typography/layout have different
+        minimal shapes). Previously this swallowed failures and returned
+        {"elements": []} which masked bugs and polluted design output.
+
+        `stage` is included in the raised error and log message so upstream
+        logs can attribute the failure to a specific pipeline stage.
+        """
         import re
         content = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL).strip()
         if "```json" in content:
@@ -133,10 +143,17 @@ class LLMClient:
         try:
             return json.loads(content)
         except json.JSONDecodeError:
-            # Strip trailing commas and retry
             sanitized = re.sub(r",\s*([}\]])", r"\1", content)
             try:
                 return json.loads(sanitized)
             except json.JSONDecodeError as e:
-                logger.error(f"Failed to parse VLM JSON response: {e}\nContent: {content[:500]}")
-                return {"elements": []}
+                # Full content goes to the log; caller decides recovery.
+                logger.error(
+                    f"JSON parse failure (stage={stage}): {e}\n"
+                    f"--- Full content ({len(content)} chars) ---\n{content}\n"
+                    f"--- End content ---"
+                )
+                raise ValueError(
+                    f"JSON parse failure (stage={stage}) at char "
+                    f"{getattr(e, 'pos', '?')}: {e.msg}"
+                ) from e

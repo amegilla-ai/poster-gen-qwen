@@ -13,6 +13,16 @@ MODELS = {
         "port": 8005, "status": "stopped", "uptime": "—",
         "version": "docker-compose.vllm-a3b.yml",
     },
+    "vllm-qwen36-fp8": {
+        "name": "vLLM - Qwen3.6-35B-A3B-FP8 (A/B)",
+        "port": 8005, "status": "stopped", "uptime": "—",
+        "version": "docker-compose.vllm-qwen36-fp8.yml",
+    },
+    "vllm-gemma4": {
+        "name": "vLLM - Gemma-4-26B-A4B-it (A/B, non-Qwen)",
+        "port": 8005, "status": "stopped", "uptime": "—",
+        "version": "docker-compose.vllm-gemma4.yml",
+    },
     "vllm-27b-lora": {
         "name": "vLLM - Qwen3.5-27B-FP8 + layout LoRA (legacy A/B)",
         "port": 8004, "status": "stopped", "uptime": "—",

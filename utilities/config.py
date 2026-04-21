@@ -47,6 +47,14 @@ LLAMACPP_HOST = os.getenv("LLAMACPP_HOST", "0.0.0.0")
 # so the pipeline code is identical for both backends).
 VLLM_BASE_MODEL = os.getenv("VLLM_BASE_MODEL", "Qwen/Qwen3.5-9B")
 LLM_BASE_MODEL = os.getenv("LLM_BASE_MODEL", VLLM_BASE_MODEL)
+# Which LLM family is running - drives payload quirks (Qwen thinking flag, /no_think suffix)
+LLM_FAMILY = os.getenv("LLM_FAMILY", "qwen").lower()
+
+
+def no_think_suffix() -> str:
+    """Return ' /no_think' for Qwen3 family, empty for others. Qwen3 interprets
+    the suffix as a control token; other families treat it as literal text."""
+    return " /no_think" if os.getenv("LLM_FAMILY", "qwen").lower() == "qwen" else ""
 LORA_IMAGE_PROMPT = os.getenv("LORA_IMAGE_PROMPT", "image-prompt")
 LORA_LAYOUT = os.getenv("LORA_LAYOUT", "layout")
 LORA_VLM = os.getenv("LORA_VLM", "vlm")
@@ -101,6 +109,12 @@ COMFY_WORKFLOW_REGIONAL = os.getenv("COMFY_WORKFLOW_REGIONAL", "false").lower() 
 # When true, use the NVFP4-quantized klein-4b UNet in the regional workflow.
 # Requires Blackwell GPU + ComfyUI with NVFP4 support.
 COMFY_USE_NVFP4 = os.getenv("COMFY_USE_NVFP4", "false").lower() == "true"
+
+# FLUX.2 Klein UNet size. Must match a model on disk and a matching workflow
+# JSON in generation/ (e.g. 4b -> Flux2-Klein-4B-Regional-NVFP4.json).
+# Valid values: "4b" (default, benchmarked) | "9b" (larger, slower, untested
+# on the new container at time of writing).
+COMFY_FLUX_SIZE = os.getenv("COMFY_FLUX_SIZE", "4b").lower()
 
 # When true, runs the ComfyUI batch in explicit phases (all image gen first,
 # then all VLM+typography+render concurrently on vLLM) rather than interleaving

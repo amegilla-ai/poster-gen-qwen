@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}— Batch {{ batch.id[:8] }}{% endblock %}
+{% block content %}
+
+<div class="page-label">Batch run</div>
+<div class="page-title">Batch {{ batch.id }}</div>
+
+<div id="batch-frag"
+     {% if batch.status not in ['complete', 'error'] %}
+     hx-get="/batch/{{ batch.id }}/status"
+     hx-trigger="load, every 2s"
+     hx-swap="innerHTML"
+     {% endif %}>
+  {% include 'batch_dashboard_fragment.html' %}
+</div>
+
+<div class="nav-footer">
+  <a href="/upload-batch-json" class="btn ghost">← New Batch</a>
+</div>
+
+<script>
+  // When the server signals batch is terminal (HX-Trigger-After-Swap:
+  // batch-terminal), remove the hx-trigger attribute so polling stops and
+  // rating clicks aren't clobbered by subsequent polls.
+  document.body.addEventListener('batch-terminal', function() {
+    const el = document.getElementById('batch-frag');
+    if (el) {
+      el.removeAttribute('hx-trigger');
+      el.removeAttribute('hx-get');
+      if (window.htmx) window.htmx.process(el);
+    }
+  });
+</script>
+
+{% endblock %}

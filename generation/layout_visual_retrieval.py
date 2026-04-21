@@ -190,21 +190,38 @@ BBOX_CAPACITY_BY_ROLE: Dict[str, Dict[str, float]] = {
 
 
 def _match_slot_to_target(target_el: dict, slot_el: dict,
-                          chars_factor: float, lines_buffer: int) -> bool:
+                          chars_factor: float, lines_buffer: int,
+                          layout_el: Optional[dict] = None) -> bool:
     """True if this template slot can host this target element under the
     current cascade settings. Assumes role compatibility has already been
     verified by the caller (assignment-time check), or should be checked here
     when called in isolation.
+
+    Dual check:
+      - EITHER the slot's recorded chars/lines cover the target under
+        the cascade's chars_factor / lines_buffer (trusts the index),
+      - OR the slot's bbox area is physically large enough to host the
+        target at role-appropriate sizing (trusts the geometry).
+    The geometric check catches hero-sized bboxes whose indexed
+    chars_count reflects a SHORT original text ("CHAGALL" = 7 chars)
+    but whose real capacity is much larger.
     """
     t_chars = target_el.get("chars_count", 0) or 0
     t_lines = target_el.get("lines", 1) or 1
     s_chars = slot_el.get("chars_count", 0) or 0
     s_lines = slot_el.get("lines", 1) or 1
-    if t_chars > 0 and t_chars > s_chars * chars_factor:
-        return False
-    if t_lines > s_lines + lines_buffer:
-        return False
-    return True
+
+    # Path A: indexed chars/lines are sufficient.
+    chars_ok = (t_chars == 0) or (t_chars <= s_chars * chars_factor)
+    lines_ok = t_lines <= s_lines + lines_buffer
+    if chars_ok and lines_ok:
+        return True
+
+    # Path B: bbox geometry is sufficient even when indexed chars are not.
+    if layout_el is not None and _bbox_slot_hosts_target(target_el, layout_el):
+        return True
+
+    return False
 
 
 # Role priority for assignment: headline claims slots before subheading, etc.
@@ -250,13 +267,32 @@ def _assign_slots(target_slots: List[dict], template: dict,
     """Bipartite assignment of target elements to template slots, by role
     priority (headline first, then subheading, then body, etc.).
 
+    Within each role, the LARGEST compatible slot (by bbox area) wins.
+    This matters when a template has multiple slots for the same role of
+    different sizes - e.g. a poster with a small top-left headline AND a
+    huge hero headline. Our one target headline should claim the hero one.
+
+    Compatibility is dual: either the slot's indexed chars/lines cover the
+    target under the current cascade factor, OR the slot's bbox has
+    geometric capacity. See `_match_slot_to_target` for details.
+
     Returns a list mapping target_index -> template_slot_index, or None if
     any target element cannot be satisfied. Template slots not chosen remain
     unused (template may have extras).
     """
     tmpl_slots = template.get("slots") or []
+    tmpl_layout = template.get("layout") or []
     if not tmpl_slots:
         return None
+
+    def _slot_area(j: int) -> int:
+        if j >= len(tmpl_layout):
+            return 0
+        bb = tmpl_layout[j].get("bbox") or [0, 0, 0, 0]
+        w = max(0, bb[2] - bb[0])
+        h = max(0, bb[3] - bb[1])
+        return w * h
+
     used = [False] * len(tmpl_slots)
     mapping: List[Optional[int]] = [None] * len(target_slots)
     for ti in _ordered_target_indices(target_slots):
@@ -265,15 +301,20 @@ def _assign_slots(target_slots: List[dict], template: dict,
         subs = ROLE_EQUIVALENCES.get(role, [role])
         chosen = -1
         for sub in subs:
+            best_area = -1
             for j, s in enumerate(tmpl_slots):
                 if used[j]:
                     continue
                 if s.get("role", "body") != sub:
                     continue
-                if not _match_slot_to_target(t, s, chars_factor, lines_buffer):
+                layout_el = tmpl_layout[j] if j < len(tmpl_layout) else None
+                if not _match_slot_to_target(t, s, chars_factor, lines_buffer,
+                                             layout_el=layout_el):
                     continue
-                chosen = j
-                break
+                a = _slot_area(j)
+                if a > best_area:
+                    best_area = a
+                    chosen = j
             if chosen >= 0:
                 break
         if chosen < 0:
@@ -318,6 +359,13 @@ def _assign_slots_bbox(target_slots: List[dict], template: dict) -> Optional[Lis
     layout_els = template.get("layout") or []
     if not layout_els:
         return None
+
+    def _el_area(el: dict) -> int:
+        bb = el.get("bbox") or [0, 0, 0, 0]
+        w = max(0, bb[2] - bb[0])
+        h = max(0, bb[3] - bb[1])
+        return w * h
+
     used = [False] * len(layout_els)
     mapping: List[Optional[int]] = [None] * len(target_slots)
     for ti in _ordered_target_indices(target_slots):
@@ -326,6 +374,8 @@ def _assign_slots_bbox(target_slots: List[dict], template: dict) -> Optional[Lis
         subs = ROLE_EQUIVALENCES.get(role, [role])
         chosen = -1
         for sub in subs:
+            # Largest compatible bbox wins within this sub-role.
+            best_area = -1
             for j, el in enumerate(layout_els):
                 if used[j]:
                     continue
@@ -333,8 +383,10 @@ def _assign_slots_bbox(target_slots: List[dict], template: dict) -> Optional[Lis
                     continue
                 if not _bbox_slot_hosts_target(t, el):
                     continue
-                chosen = j
-                break
+                a = _el_area(el)
+                if a > best_area:
+                    best_area = a
+                    chosen = j
             if chosen >= 0:
                 break
         if chosen < 0:
@@ -369,6 +421,27 @@ def _fit_score(target_slots: List[dict], template: dict, mapping: List[int]) -> 
         total += 0.5 * chars_ratio + 0.5 * lines_ratio
         n += 1
     return total / n if n else 0.0
+
+
+_PRIMARY_ROLES_FOR_FIT = ("headline", "subheading", "body")
+
+
+def _role_fit_score(target_roles: Counter, template_slots: List[dict]) -> float:
+    """Penalise templates whose PRIMARY-role slot count greatly exceeds the
+    target's. Excess auxiliary slots (footer, annotation, header, tagline
+    substitutes) don't count - we care about unused primary-role geometry
+    that visually "speaks for" content we won't place.
+
+    Returns a value in (0.0, 1.0]. 1.0 = exact match on primary roles.
+    """
+    tmpl_roles = Counter(s.get("role", "body") for s in template_slots)
+    excess = 0
+    for role in _PRIMARY_ROLES_FOR_FIT:
+        t = target_roles.get(role, 0)
+        s = tmpl_roles.get(role, 0)
+        if s > t:
+            excess += s - t
+    return 1.0 / (1.0 + excess)
 
 
 def _per_role_nearest(target_slots: List[dict], entries: List[dict]) -> Dict[str, dict]:
@@ -610,12 +683,15 @@ class VisualLayoutRetriever:
         if not filtered:
             filtered = survivors
 
-        # 4) Rank: rating_score desc (loved > preferred > unrated > rejected),
-        #    then shared_tags desc, fit_score desc, style_overlap desc.
-        _RATING_SCORE = {"loved": 2, "preferred": 1, None: 0, "rejected": -1}
-        def _rating_score(row) -> int:
-            return _RATING_SCORE.get(row[0].get("_rating"), 0)
-        filtered.sort(key=lambda r: (_rating_score(r), r[3], r[5], r[2]), reverse=True)
+        # 4) Rank: shared_tags desc, role_fit_score desc (primary-role count
+        #    closeness), fit_score desc (existing capacity-based score),
+        #    style_overlap desc. Ratings are currently DISABLED pending a
+        #    better-covered ratings sidecar - with only a handful of rated
+        #    templates, rating-as-primary-key distorted selection away from
+        #    structurally-appropriate matches.
+        def _role_fit(row) -> float:
+            return _role_fit_score(target_roles, row[0].get("slots") or [])
+        filtered.sort(key=lambda r: (r[3], _role_fit(r), r[5], r[2]), reverse=True)
         survivors = filtered
 
         # 5) Archetype-diverse pick. Coarsen key if not enough distinct archetypes.
@@ -626,6 +702,9 @@ class VisualLayoutRetriever:
             entry["fit_score"] = fs
             entry["style_overlap"] = style_ovlp
             entry["shared_tags"] = shared
+            entry["role_fit_score"] = _role_fit_score(
+                target_roles, tmpl.get("slots") or []
+            )
             entry["_slot_mapping"] = mapping
             entry["_capacity_pass"] = pass_id
             # _rating already copied from tmpl; normalise to None when absent
@@ -712,6 +791,7 @@ class VisualLayoutRetriever:
                 {
                     "id": p.get("id"),
                     "shared_tags": p.get("shared_tags"),
+                    "role_fit_score": round(p.get("role_fit_score", 0.0), 3),
                     "fit_score": round(p.get("fit_score", 0.0), 3),
                     "style_overlap": round(p.get("style_overlap", 0.0), 3),
                     "capacity_pass": p.get("_capacity_pass"),

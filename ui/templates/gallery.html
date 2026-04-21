@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}— Poster Gallery{% endblock %}
+{% block content %}
+
+<div class="page-label">Gallery</div>
+<div class="page-title">All Posters</div>
+<div class="page-desc">Every poster in the posters/ directory, grouped by brief. Rate, download PNG, download editable SVG. Most recent first.</div>
+
+{% if not posters %}
+<div class="card" style="margin-top:1rem;">
+  <div style="font-size:0.7rem; color:var(--muted);">No posters yet in <code>posters/</code>.</div>
+</div>
+{% endif %}
+
+<div class="poster-grid" style="display:grid !important; grid-template-columns:1fr 1fr !important; gap:1.2rem; margin-top:1rem; width:100%; max-width:1400px;">
+  {% for p in posters %}
+  <div class="card" style="padding:0.8rem; overflow:hidden; box-sizing:border-box;">
+    <div style="display:flex; align-items:baseline; gap:0.5rem; margin-bottom:0.5rem;">
+      <div style="font-size:0.72rem; font-weight:600;">{{ p.display_name }}</div>
+      {% if p.run_suffix %}
+      <div style="font-size:0.55rem; color:var(--muted); font-family:'DM Mono',monospace;">run {{ p.run_suffix }}</div>
+      {% endif %}
+      <button class="btn ghost" style="margin-left:auto; font-size:0.55rem; padding:0.15rem 0.5rem; color:var(--error); border-color:var(--error);"
+              hx-post="/gallery/delete-poster"
+              hx-vals='{"poster_id": "{{ p.poster_id }}"}'
+              hx-confirm="Delete ALL variants of {{ p.display_name }}? This removes PNG, bg PNG and sidecar JSON for every variant. Cannot be undone.">
+        delete all
+      </button>
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.6rem; width:100%; max-width:100%; box-sizing:border-box;">
+      {% for v in p.variants %}
+      <div style="display:flex; flex-direction:column; gap:0.3rem; min-width:0;">
+        <a href="/posters/{{ v.filename }}" target="_blank"
+           style="display:block; line-height:0; background:#222; border:1px solid var(--rule);
+                  aspect-ratio: 3 / 4; overflow:hidden; width:100%;">
+          <img src="/posters/{{ v.filename }}"
+               style="width:100%; height:100%; object-fit:contain; display:block;"
+               alt="variant {{ v.variant }}">
+        </a>
+        <div style="font-size:0.58rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:0.3rem;">
+          <span>variant {{ v.variant }}</span>
+          <span style="white-space:nowrap;">
+            <a href="/posters/{{ v.filename }}" download style="font-size:0.58rem;">png</a>
+            {% if v.has_sidecar %}
+            &middot;
+            <a href="/svg/{{ p.poster_id }}/{{ v.variant }}" style="font-size:0.58rem;">svg</a>
+            {% endif %}
+            &middot;
+            <a href="#" style="font-size:0.58rem; color:var(--error);"
+               hx-post="/gallery/delete-variant"
+               hx-vals='{"poster_id": "{{ p.poster_id }}", "variant": "{{ v.variant }}"}'
+               hx-confirm="Delete variant {{ v.variant }} of {{ p.display_name }}?">delete</a>
+          </span>
+        </div>
+        {{ v.rating_widget|safe }}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="nav-footer">
+  <a href="/" class="btn ghost">← Home</a>
+  <a href="/upload-batch-json" class="btn ghost">New batch →</a>
+</div>
+
+{% endblock %}

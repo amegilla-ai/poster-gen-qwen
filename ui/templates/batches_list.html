@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}— Recent Batches{% endblock %}
+{% block content %}
+
+<div class="page-label">Batches</div>
+<div class="page-title">Recent Batches</div>
+<div class="page-desc">Last 10 batches from this server session. Click to open the dashboard, see variants, download, and rate.</div>
+
+{% if not batches %}
+<div class="card" style="margin-top:1rem;">
+  <div style="font-size:0.7rem; color:var(--muted);">
+    No batches yet this session. <a href="/upload-batch-json">Upload one</a>.
+  </div>
+</div>
+{% endif %}
+
+<div style="display:flex; flex-direction:column; gap:0.8rem; margin-top:1rem;">
+  {% for b in batches %}
+  <a href="/batch/{{ b.id }}" class="card" style="text-decoration:none; color:inherit; padding:0.8rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+      <div>
+        <div style="font-size:0.72rem; font-weight:600;">Batch {{ b.id[:12] }}</div>
+        <div style="font-size:0.62rem; color:var(--muted); margin-top:0.2rem;">
+          Started {{ b.started_at }} · {{ b.num_briefs }} briefs × {{ b.num_variants }} variants
+          {% if b.completed_at %}· Completed {{ b.completed_at }}{% endif %}
+        </div>
+      </div>
+      <div style="font-size:0.7rem; color:
+        {%- if b.status == 'complete' %}#2e8b57
+        {%- elif b.status == 'error' %}#c0392b
+        {%- elif b.status == 'running' %}#d69000
+        {%- else %}var(--muted){% endif %};">
+        {{ b.status }}{% if b.phase and b.status == 'running' %} · {{ b.phase }}{% endif %}
+      </div>
+    </div>
+    {% if b.briefs %}
+    <div style="font-size:0.58rem; color:var(--muted); margin-top:0.4rem;">
+      {{ b.briefs | map(attribute='poster_id') | join(', ') }}
+    </div>
+    {% endif %}
+  </a>
+  {% endfor %}
+</div>
+
+<div class="nav-footer">
+  <a href="/upload-batch-json" class="btn ghost">New batch →</a>
+</div>
+
+{% endblock %}

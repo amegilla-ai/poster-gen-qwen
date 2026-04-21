@@ -286,13 +286,103 @@ def _compose_down(filename: str):
     )
 
 
+# All three LLM containers below bind to port 8005 and are drop-in replacements
+# for each other. Start one and the other two are brought down first to avoid
+# port collision. Each start writes the matching LLM_BASE_MODEL / LLM_FAMILY
+# into .env BEFORE docker-compose up, so the vLLM warmup (~15min) happens with
+# the correct pipeline config - no restart needed once the container is ready.
+_PORT_8005_COMPOSES = (
+    "docker-compose.vllm-a3b.yml",
+    "docker-compose.vllm-qwen36-fp8.yml",
+    "docker-compose.vllm-gemma4.yml",
+)
+
+# Model path vLLM will report via /v1/models, plus the LLM family for payload quirks.
+# Paths MUST match the container's mount point + snapshot path inside the compose file.
+_LLM_PROFILES = {
+    "vllm-a3b": {
+        "model_path": "/root/.cache/huggingface/hub/models--Qwen--Qwen3.5-35B-A3B-FP8/snapshots/0b2752837483aa34b3db6e83e151b150c0e00e49",
+        "family": "qwen",
+    },
+    "vllm-qwen36-fp8": {
+        "model_path": "/root/.cache/huggingface/hub/models--Qwen--Qwen3.6-35B-A3B-FP8/snapshots/61a5771f218894aaacf97551e24a25b866750fc2",
+        "family": "qwen",
+    },
+    "vllm-gemma4": {
+        "model_path": "/root/.cache/huggingface/hub/models--RedHatAI--gemma-4-26B-A4B-it-NVFP4/snapshots/7393fff5a5339e484c2206596de07abb2656afb4",
+        "family": "gemma",
+    },
+}
+
+
+def _stop_other_8005(active: str):
+    for f in _PORT_8005_COMPOSES:
+        if f != active:
+            _compose_down(f)
+
+
+def _switch_llm_env(model_id: str):
+    """Write LLM_BASE_MODEL / VLLM_BASE_MODEL / LAYOUT_VISUAL_PICK_MODEL / LLM_FAMILY
+    for the selected profile BEFORE the container is started. Done this way so
+    the long vLLM warmup begins with the correct pipeline-side config and no
+    restart is needed once /v1/models is live.
+
+    LLM_FAMILY and LAYOUT_VISUAL_PICK_MODEL are read via os.getenv() at call
+    time so they take effect immediately. LLM_BASE_MODEL / VLLM_BASE_MODEL are
+    bound at config-module import time in utilities.config, so callers that
+    imported them directly see stale values until the UI process restarts.
+    Restart the UI after switching to be safe - vLLM stays up.
+    """
+    p = _LLM_PROFILES[model_id]
+    save_env_vars({
+        "LLM_BASE_MODEL":           p["model_path"],
+        "VLLM_BASE_MODEL":          p["model_path"],
+        "LAYOUT_VISUAL_PICK_MODEL": p["model_path"],
+        "LLM_FAMILY":               p["family"],
+    })
+    # Force a config reload so LLM_BASE_MODEL / LLM_FAMILY module constants
+    # pick up the new values. Callers that imported the *names* into their own
+    # module namespace (e.g. `from utilities.config import LLM_BASE_MODEL`) still
+    # hold the old value - a UI restart is the belt-and-braces fix.
+    import importlib
+    import utilities.config as _cfg
+    importlib.reload(_cfg)
+
+
 def _start_vllm_a3b():
-    """Qwen3.5-35B-A3B-FP8 MoE on port 8005 — current production path."""
+    """Qwen3.5-35B-A3B-FP8 MoE on port 8005 - current production path."""
+    _switch_llm_env("vllm-a3b")
+    _stop_other_8005("docker-compose.vllm-a3b.yml")
     _compose_up("docker-compose.vllm-a3b.yml")
 
 
 def _stop_vllm_a3b():
     _compose_down("docker-compose.vllm-a3b.yml")
+
+
+def _start_vllm_qwen36_fp8():
+    """Qwen3.6-35B-A3B-FP8 (native FP8) on port 8005 - A/B vs baseline A3B.
+    Uses the NVIDIA DGX Spark forum recommended flags (instanttensor load,
+    no AWQ)."""
+    _switch_llm_env("vllm-qwen36-fp8")
+    _stop_other_8005("docker-compose.vllm-qwen36-fp8.yml")
+    _compose_up("docker-compose.vllm-qwen36-fp8.yml")
+
+
+def _stop_vllm_qwen36_fp8():
+    _compose_down("docker-compose.vllm-qwen36-fp8.yml")
+
+
+def _start_vllm_gemma4():
+    """Gemma-4-26B-A4B-it on port 8005 - A/B vs baseline A3B. LLM_FAMILY=gemma
+    disables Qwen-specific payload bits (enable_thinking, /no_think suffix)."""
+    _switch_llm_env("vllm-gemma4")
+    _stop_other_8005("docker-compose.vllm-gemma4.yml")
+    _compose_up("docker-compose.vllm-gemma4.yml")
+
+
+def _stop_vllm_gemma4():
+    _compose_down("docker-compose.vllm-gemma4.yml")
 
 
 def _start_vllm_27b_lora():
@@ -306,6 +396,8 @@ def _stop_vllm_27b_lora():
 
 START_FNS = {
     "vllm-a3b": _start_vllm_a3b,
+    "vllm-qwen36-fp8": _start_vllm_qwen36_fp8,
+    "vllm-gemma4": _start_vllm_gemma4,
     "vllm-27b-lora": _start_vllm_27b_lora,
     "vllm": _start_vllm_terminal,  # legacy terminal launch — not wired into UI admin anymore
     "llamacpp": _start_llamacpp_terminal,
@@ -315,6 +407,8 @@ START_FNS = {
 
 STOP_FNS = {
     "vllm-a3b": _stop_vllm_a3b,
+    "vllm-qwen36-fp8": _stop_vllm_qwen36_fp8,
+    "vllm-gemma4": _stop_vllm_gemma4,
     "vllm-27b-lora": _stop_vllm_27b_lora,
     "comfy-ui": stop_comfyui_container,
 }

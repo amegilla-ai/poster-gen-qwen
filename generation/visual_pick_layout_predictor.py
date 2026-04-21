@@ -82,12 +82,26 @@ def _parse_ranking(text: str, n: int) -> Tuple[List[int], str]:
     return clean, reason
 
 
-def _format_target_description(poster_json: dict, design_data: dict) -> str:
+def _format_target_description(poster_json: dict, design_data: dict,
+                               corpus_vocab: Optional[set] = None) -> str:
+    from generation.layout_visual_retrieval import normalize_tag
     canvas = poster_json.get("canvas", {})
     elements = poster_json.get("elements", [])
+    user_poster_style = (poster_json.get("style", {}) or {}).get("poster_style", []) or []
+    design_tags = [normalize_tag(t) for t in (design_data.get("style_tags", []) or []) if t]
+    # Keep only tags that actually exist in the template corpus vocabulary.
+    # Out-of-vocab tags contribute nothing to retrieval/ranking, so showing
+    # them as "corpus tags" would mislead the VLM into thinking there is a
+    # tag-match signal to weigh.
+    if corpus_vocab is not None:
+        corpus_tags = [t for t in design_tags if t in corpus_vocab]
+    else:
+        corpus_tags = design_tags
     lines = [
         f"Canvas: {canvas.get('width', '?')}x{canvas.get('height', '?')}",
-        f"Style tags: {', '.join(design_data.get('style_tags', []) or []) or '(none)'}",
+        f"User-requested style: {', '.join(user_poster_style) if user_poster_style else '(none)'}",
+        f"Corpus style tags (in template vocabulary): "
+        f"{', '.join(corpus_tags) if corpus_tags else '(none)'}",
         f"Font style: {design_data.get('font_style_tags', '') or '(none)'}",
         "Elements:",
     ]
@@ -280,7 +294,8 @@ class VisualPickLayoutPredictor:
         logger.info(f"visual-pick: sheet bytes = {len(sheet_bytes)}; sending to VLM...")
 
         system_text = self.prompt_path.read_text(encoding="utf-8").strip()
-        target_text = _format_target_description(poster_json, design_data)
+        corpus_vocab = getattr(self.retriever, "_tag_vocabulary", None)
+        target_text = _format_target_description(poster_json, design_data, corpus_vocab)
         shared_counts = [c.get("shared_tags", 0) for c in candidates]
         shared_summary = ", ".join(
             f"candidate {i+1} shares {shared_counts[i]} tag(s)"
@@ -290,11 +305,18 @@ class VisualPickLayoutPredictor:
             f"TARGET:\n{target_text}\n\n"
             f"The attached image shows {len(candidates)} numbered candidates in a row. "
             f"Each candidate's style tags are printed beneath its thumbnail; tags that "
-            f"also appear in the target are shown in UPPERCASE.\n\n"
+            f"also appear in the target's corpus style tags are shown in UPPERCASE.\n\n"
             f"Shared-tag counts vs target: {shared_summary}.\n\n"
-            f"Rank all {len(candidates)} from best to worst fit, prioritizing candidates "
-            f"whose printed tags most closely match the TARGET style tags. "
-            f"Within that constraint, use visual composition to break ties."
+            f"Rank all {len(candidates)} from best to worst fit. Prioritize in this order:\n"
+            f"1. Visual match to the User-requested style above — judge the thumbnails' "
+            f"look (colour, line weight, era, compositional character) against what a "
+            f"poster in that style would look like. This is the primary signal, "
+            f"especially when the User-requested style is not present in the corpus "
+            f"style tags.\n"
+            f"2. Overlap with the corpus style tags (the UPPERCASE tags beneath "
+            f"thumbnails).\n"
+            f"3. Compositional fit for the element list above — bbox geometry that "
+            f"suits the role and text density of each element.\n"
         )
 
         if self.debug_dump_dir:

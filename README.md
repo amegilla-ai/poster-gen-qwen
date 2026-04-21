@@ -282,7 +282,8 @@ LAYOUT_VISUAL_PICK_ENABLED=true  # default layout path (retrieval + VLM rank)
 LAYOUT_VISUAL_PICK_USE_VLM=true  # false skips the VLM ranking call
 LAYOUT_FEWSHOT_ENABLED=false     # fallback sub-path
 COMFY_WORKFLOW_REGIONAL=true     # route image gen through regional workflow + text-zone mask
-COMFY_USE_NVFP4=true             # use NVFP4-quantised klein 4B UNet
+COMFY_USE_NVFP4=true             # use NVFP4-quantised klein UNet (size from COMFY_FLUX_SIZE)
+COMFY_FLUX_SIZE=4b               # "4b" (default, benchmarked) or "9b" (untested on current container)
 PIPELINE_PHASE_GATED=false       # true: use phased batch_briefs runner (recommended for multi-brief)
 
 # Token limits

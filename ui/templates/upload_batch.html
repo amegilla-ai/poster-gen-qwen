@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}— Batch Upload{% endblock %}
+{% block content %}
+
+<div class="page-label">Direct Input</div>
+<div class="page-title">Batch Upload — Multiple JSONs</div>
+<div class="page-desc">Upload multiple poster briefs at once. Runs through the phase-gated pipeline (design + layout concurrent, image-gen sequential, finish stages concurrent). Faster than running them one by one on GB10.</div>
+
+{% if error_summary %}
+<div class="card" style="border-left:4px solid #c0392b; margin-bottom:1rem;">
+  <div class="field-label" style="color:#c0392b;">{{ error_summary }}</div>
+  {% if errors %}
+  <ul style="font-size:0.65rem; margin:0.3rem 0 0 1rem; color:var(--muted);">
+    {% for e in errors %}<li>{{ e }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="/upload-batch-json" enctype="multipart/form-data" id="batch-form" hx-boost="false">
+  <div class="layout sidebar">
+    <div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="field-label">Brief JSON files</div>
+        <input type="file" name="briefs" accept=".json" multiple required
+               style="font-size:0.7rem; margin:0.5rem 0;">
+        <div style="font-size:0.62rem; color:var(--muted); line-height:1.4;">
+          Select two or more <code>.json</code> files. Each must have <code>canvas</code>,
+          <code>style</code>, and <code>elements</code>. Same format as the single-JSON upload page.
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:1rem;">
+      <div class="card accent-card">
+        <button type="submit" class="btn large full white">✦ Run Batch</button>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Variants per brief</div>
+        <select name="num_variants" style="width:100%;">
+          <option value="1">1 variant</option>
+          <option value="2" selected>2 variants</option>
+          <option value="3">3 variants</option>
+          <option value="4">4 variants</option>
+        </select>
+        <div style="font-size:0.65rem; color:var(--muted); margin-top:0.4rem; line-height:1.4;">
+          Each variant picks a different template. Total images = (briefs × variants).
+        </div>
+      </div>
+
+      <div class="card highlight">
+        <div class="field-label">Phase-gated runner</div>
+        <div style="font-size:0.62rem; line-height:1.6; color:var(--muted);">
+          1. <b>Design + layout</b> for all briefs in parallel<br>
+          2. <b>Image gen</b> sequential across all briefs (ComfyUI has exclusive GPU)<br>
+          3. <b>VLM + typography + render</b> for all variants in parallel<br>
+          <br>
+          ~21% faster than per-brief interleaving on GB10.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav-footer">
+    <a href="/upload-json" class="btn ghost">← Single JSON</a>
+    <a href="/batches" class="btn ghost">Recent batches</a>
+    <a href="/gallery" class="btn ghost">All posters →</a>
+  </div>
+</form>
+
+{% endblock %}

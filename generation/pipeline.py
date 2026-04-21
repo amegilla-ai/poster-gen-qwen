@@ -14,7 +14,8 @@ from utilities.config import (
     COMFYUI_URL, PROMPTS_DIR, FONTS_DIR,
     DESIGN_TEMPERATURE, TYPOGRAPHY_TEMPERATURE, TYPOGRAPHY_MAX_TOKENS,
     PARALLEL_IMAGE_LAYOUT, ENABLE_VLM, LAYOUT_FIRST_ENABLED,
-    COMFY_WORKFLOW_REGIONAL, COMFY_USE_NVFP4,
+    COMFY_WORKFLOW_REGIONAL, COMFY_USE_NVFP4, COMFY_FLUX_SIZE,
+    no_think_suffix,
 )
 from generation.poster_composition import PosterComposer
 from generation.background_generation import make_background_generator
@@ -667,7 +668,6 @@ class Pipeline:
     def _stage_image_generation(self, poster_data, variant=None):
         canvas = poster_data["canvas"]
         prompt = self._build_image_prompt(poster_data)
-        negative_prompt = poster_data.get("final_negative_prompt") or None
         t0 = time.time()
         v = f"[v{variant}] " if variant is not None else ""
         log(self.id, f"{v}Image generation: start — {canvas['width']}x{canvas['height']}")
@@ -676,7 +676,10 @@ class Pipeline:
 
         # Regional conditioning: when enabled AND we have layout bboxes, build
         # a greyscale mask of the text zones and submit the regional workflow.
-        workflow = "Flux2-Klein-4B.json"
+        # Workflow filename carries the UNet size (4b/9b) so matching JSONs exist
+        # for whichever is selected via COMFY_FLUX_SIZE.
+        size = (COMFY_FLUX_SIZE or "4b").upper()
+        workflow = f"Flux2-Klein-{size}.json"
         mask_bytes = None
         calm_prompt = None
         elements = poster_data.get("elements") or []
@@ -685,14 +688,15 @@ class Pipeline:
                 from generation.text_zone_mask import build_mask, build_calm_prompt
                 mask_bytes = build_mask(elements, canvas["width"], canvas["height"])
                 calm_prompt = build_calm_prompt(poster_data)
-                workflow = "Flux2-Klein-4B-Regional-NVFP4.json" if COMFY_USE_NVFP4 else "Flux2-Klein-4B-Regional.json"
+                workflow = (f"Flux2-Klein-{size}-Regional-NVFP4.json" if COMFY_USE_NVFP4
+                            else f"Flux2-Klein-{size}-Regional.json")
                 log(self.id, f"{v}Regional mask built ({len(mask_bytes)} bytes) - using regional workflow")
                 log(self.id, f"{v}Regional calm prompt: {calm_prompt}")
             except Exception as e:
                 log(self.id, f"{v}Regional mask build failed: {e} - falling back to non-regional workflow")
                 mask_bytes = None
                 calm_prompt = None
-                workflow = "Flux2-Klein-4B.json"
+                workflow = f"Flux2-Klein-{size}.json"
 
         # Process-wide lock: serialise ComfyUI submissions across every
         # Pipeline instance, brief and variant. Other stages (design, VLM,
@@ -704,7 +708,7 @@ class Pipeline:
                 log(self.id, f"{v}ComfyUI lock waited {wait_s:.1f}s before acquiring")
             self.bg_generator.submit_job(
                 prompt, width=canvas["width"], height=canvas["height"],
-                workflow_path=workflow, negative_prompt=negative_prompt,
+                workflow_path=workflow,
                 mask_bytes=mask_bytes, calm_prompt=calm_prompt,
             )
             result = self.bg_generator.wait_for_completion(timeout=600)
@@ -790,13 +794,20 @@ class Pipeline:
                 "font_on_dark": palette.get("font_on_dark", [0.95, 0.95, 0.95, 1.0]),
             },
         }
-        user_message = prompt + "\n\nCurrent layout:\n" + json.dumps(context, indent=2) + " /no_think"
+        user_message = prompt + "\n\nCurrent layout:\n" + json.dumps(context, indent=2) + no_think_suffix()
 
         response = self.client.generate_with_image(
             user_message, background_image, model=LLM_BASE_MODEL,
             system_prompt="You are a poster art director. Output ONLY valid JSON with elements containing order, bbox, color, and effects fields. No other fields. No other text."
         )
-        vlm_output = self.client.parse_json_response(response)
+        try:
+            vlm_output = self.client.parse_json_response(response, stage="vlm-analysis")
+        except ValueError as e:
+            # VLM failure is non-fatal: the layout already has bboxes and we
+            # can proceed with the original design palette. Log and fall
+            # through with an empty elements list.
+            log(self.id, f"VLM analysis JSON parse failed: {e}", variant=variant)
+            vlm_output = {"elements": []}
 
         # VLM outputs order, bbox, color, effects — merge back into full elements
         vlm_by_order = {ve.get("order"): ve for ve in vlm_output.get("elements", [])}
@@ -856,7 +867,7 @@ class Pipeline:
         tmpl = self._load_prompt("3_fonts_prompt.txt")
         prompt = tmpl.replace("{poster_style}", poster_style)
         prompt = prompt.replace("{font_style_tags}", font_style_tags)
-        user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2) + " /no_think"
+        user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2) + no_think_suffix()
 
         log(self.id, f"Typography: sending request — prompt ~{len(user_message)} chars, max_tokens={TYPOGRAPHY_MAX_TOKENS}", variant=variant)
         response = self.client.generate(

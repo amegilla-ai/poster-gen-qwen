@@ -1,5 +1,46 @@
 # Commands
 
+## New LLM containers - Qwen3.6 AWQ + Gemma4 [2026-04-19]
+
+Both bind to port 8005 (drop-in replacement for Qwen3.5-A3B-FP8). Only run one at a time.
+
+**Preferred flow: use the admin UI buttons** (`/admin` page). Clicking Start on any
+of the three LLM rows calls `_switch_llm_env()` which writes LLM_BASE_MODEL,
+VLLM_BASE_MODEL, LAYOUT_VISUAL_PICK_MODEL and LLM_FAMILY into .env BEFORE the
+container starts - so the ~15min vLLM warmup begins with correct pipeline config.
+Restart the UI (Ctrl-C + rerun) after the switch so imported config constants
+refresh.
+
+Download Qwen3.6-35B-A3B-AWQ (not cached yet):
+
+```bash
+hf download QuantTrio/Qwen3.6-35B-A3B-AWQ
+```
+
+Stop current A3B then launch Qwen3.6-AWQ:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen/models && docker compose -f docker-compose.vllm-a3b.yml down && docker compose -f docker-compose.vllm-qwen36-awq.yml up -d && docker logs -f vllm-server-qwen36-awq
+```
+
+Stop current A3B then launch Gemma4-26B-A4B-it:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen/models && docker compose -f docker-compose.vllm-a3b.yml down && docker compose -f docker-compose.vllm-gemma4.yml up -d && docker logs -f vllm-server-gemma4
+```
+
+Return to baseline Qwen3.5-A3B-FP8:
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen/models && docker compose -f docker-compose.vllm-qwen36-awq.yml down 2>/dev/null; docker compose -f docker-compose.vllm-gemma4.yml down 2>/dev/null; docker compose -f docker-compose.vllm-a3b.yml up -d
+```
+
+Health probe:
+
+```bash
+curl -s http://localhost:8005/v1/models | jq .
+```
+
 ## New ComfyUI container (DGX-Spark-ComfyUI) [2026-04-18]
 
 New container `comfyui-spark` on port 8188 built from `~/DGX-Spark-ComfyUI/`. CUDA 13.1, PyTorch cu130, SageAttention compiled for sm_121, comfy_kitchen NVFP4 wheel.

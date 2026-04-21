@@ -6,6 +6,7 @@ import json
 import subprocess
 import socket
 import asyncio
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +35,124 @@ templates.env.filters["fromjson"] = json.loads
 from config import STYLES, SIZE_PRESETS, MODELS
 
 JOBS: dict[str, dict] = {}
+BATCHES: dict[str, dict] = {}
+
+
+def _persist_batch(batch_id: str, run_dir) -> None:
+    """Dump BATCHES[batch_id] to run_dir/batch.json so it survives a restart.
+    Called at end of run_batch_phase_gated. Best-effort - logs but doesn't
+    raise."""
+    try:
+        batch = BATCHES[batch_id]
+        path = run_dir / "batch.json"
+        # rating_widgets are rendered HTML - drop them; they get recomputed
+        # per-request. Everything else is plain JSON-able.
+        serialisable = {k: v for k, v in batch.items()}
+        briefs = []
+        for b in batch.get("briefs") or []:
+            cleaned = {k: v for k, v in b.items() if k != "rating_widgets"}
+            briefs.append(cleaned)
+        serialisable["briefs"] = briefs
+        path.write_text(json.dumps(serialisable, indent=2, default=str))
+    except Exception as e:
+        add_log(f"Batch {batch_id} persist failed: {e}")
+
+
+def _reconstruct_batch_from_manifest(run_dir) -> dict | None:
+    """Fallback: rebuild a minimal batch dict from manifest.jsonl + files in
+    runs/<stamp>/. Used for batches that ran before batch.json persistence
+    was added, so they still appear in /batches and their thumbnails, svg
+    downloads, and ratings work.
+    """
+    manifest = run_dir / "manifest.jsonl"
+    if not manifest.exists():
+        return None
+    try:
+        records = []
+        with manifest.open() as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    records.append(json.loads(line))
+        if not records:
+            return None
+        # Synthesise a batch id from the run dir name.
+        bid = f"legacy-{run_dir.name}"
+        # started_at from run_dir name timestamp (format YYYY-MM-DD_HHMM)
+        try:
+            stamp = run_dir.name
+            started_iso = (
+                f"{stamp[:4]}-{stamp[5:7]}-{stamp[8:10]}"
+                f"T{stamp[11:13]}:{stamp[13:15]}:00"
+            )
+        except Exception:
+            started_iso = ""
+        briefs = []
+        num_variants = records[0].get("variants", 1) if records else 1
+        for r in records:
+            briefs.append({
+                "filename": Path(r.get("brief", "")).name or r.get("poster_id", ""),
+                "poster_id": r.get("poster_id", ""),
+                "status": "complete" if r.get("ok") else "failed",
+                "stage": "done" if r.get("ok") else None,
+                "result": r.get("result") if r.get("ok") else None,
+                "error": r.get("error") if not r.get("ok") else None,
+            })
+        summary_md = run_dir / "summary.md"
+        return {
+            "id": bid,
+            "status": "complete",
+            "phase": "done",
+            "started_at": started_iso,
+            "completed_at": started_iso,
+            "num_variants": num_variants,
+            "num_briefs": len(briefs),
+            "briefs": briefs,
+            "parse_errors": [],
+            "run_dir": str(run_dir),
+            "summary_path": str(summary_md.relative_to(root_path)) if summary_md.exists() else None,
+            "manifest_path": str(manifest.relative_to(root_path)),
+            "posters_dir": str(root_path / "posters"),
+        }
+    except Exception as e:
+        print(f"[batches] could not reconstruct from {run_dir}: {e}", file=sys.stderr)
+        return None
+
+
+def _load_persisted_batches() -> None:
+    """Walk runs/*/ and hydrate BATCHES. Prefers batch.json (faithful
+    snapshot) and falls back to reconstruction from manifest.jsonl for older
+    runs. Robust to corrupted or missing files.
+    """
+    runs_root = root_path / "runs"
+    if not runs_root.exists():
+        return
+    loaded = 0
+    for run_dir in sorted(runs_root.iterdir(), reverse=True):
+        if not run_dir.is_dir():
+            continue
+        batch_file = run_dir / "batch.json"
+        data = None
+        if batch_file.exists():
+            try:
+                data = json.loads(batch_file.read_text())
+            except Exception as e:
+                print(f"[batches] failed to load {batch_file}: {e}", file=sys.stderr)
+        if data is None:
+            data = _reconstruct_batch_from_manifest(run_dir)
+        if data is None:
+            continue
+        bid = data.get("id")
+        if not bid or bid in BATCHES:
+            continue
+        BATCHES[bid] = data
+        loaded += 1
+    if loaded:
+        print(f"[batches] loaded {loaded} persisted batch(es) from {runs_root}", file=sys.stderr)
+
+
+# Hydrate at module import so FastAPI workers see the history immediately.
+_load_persisted_batches()
 ADMIN_LOG: list[str] = []
 
 STAGE_LABELS = {
@@ -374,7 +493,9 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None) -> st
         border = f"1.5px solid {bg if selected else 'var(--rule)'}"
         btns.append(
             f'<button type="button" class="btn" '
-            f'style="flex:1; font-size:0.72rem; background:{bg}; color:{fg}; border:{border};" '
+            f'style="flex:1 1 33%; font-size:0.66rem; padding:0.3rem 0.2rem; '
+            f'background:{bg}; color:{fg}; border:{border}; '
+            f'white-space:nowrap; text-align:center; overflow:hidden;" '
             f'hx-post="/rate/{poster_id}/{variant_key}/{r}" '
             f'hx-target="#{container_id}" hx-swap="outerHTML" '
             f'hx-trigger="click consume">'
@@ -494,6 +615,414 @@ async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, nu
         import traceback
         print(traceback.format_exc())
         add_log(f"ERROR Job {poster_id[:8]} failed — {e}")
+
+
+# ── Batch upload (phase-gated runner) ──
+
+@app.get("/upload-batch-json", response_class=HTMLResponse)
+async def upload_batch_page(request: Request):
+    return templates.TemplateResponse("upload_batch.html", {"request": request})
+
+
+@app.post("/upload-batch-json", response_class=HTMLResponse)
+async def upload_batch_submit(request: Request, background_tasks: BackgroundTasks,
+                              briefs: list[UploadFile] = File(...),
+                              num_variants: int = Form(2)):
+    """Accept N JSON files, validate them, queue a phase-gated batch run."""
+    parsed: list[dict] = []
+    errors: list[str] = []
+    for f in briefs:
+        try:
+            raw = await f.read()
+            data = json.loads(raw.decode("utf-8"))
+            if not data.get("poster_id"):
+                data["poster_id"] = f"{Path(f.filename).stem}-{uuid.uuid4().hex[:8]}"
+            # Minimal shape check
+            for key in ("canvas", "style", "elements"):
+                if key not in data:
+                    raise ValueError(f"missing required key: {key}")
+            parsed.append({"filename": f.filename, "poster_json": data})
+        except Exception as e:
+            errors.append(f"{f.filename}: {type(e).__name__}: {e}")
+
+    if not parsed:
+        return templates.TemplateResponse("upload_batch.html", {
+            "request": request, "errors": errors,
+            "error_summary": "No valid briefs — fix and resubmit.",
+        })
+
+    batch_id = uuid.uuid4().hex[:12]
+    started_at = datetime.now().isoformat()
+    BATCHES[batch_id] = {
+        "id": batch_id,
+        "status": "queued",
+        "started_at": started_at,
+        "num_variants": num_variants,
+        "num_briefs": len(parsed),
+        "briefs": [
+            {"filename": b["filename"], "poster_id": b["poster_json"]["poster_id"],
+             "status": "pending", "stage": None, "result": None, "error": None}
+            for b in parsed
+        ],
+        "parse_errors": errors,
+        "run_dir": None,
+        "phase": None,
+        "phase_started_at": None,
+    }
+    background_tasks.add_task(run_batch_phase_gated, batch_id, parsed, num_variants)
+    add_log(f"Batch {batch_id} queued ({len(parsed)} briefs x {num_variants} variants)")
+    # Redirect so the dashboard URL is bookmarkable and browser refresh doesn't
+    # resubmit the form.
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/batch/{batch_id}", status_code=303)
+
+
+def _attach_batch_rating_widgets(batch: dict) -> None:
+    """Compute rating widgets per variant per brief. Mutates batch in place
+    so both the dashboard and status-fragment routes render identically.
+    """
+    for b in batch.get("briefs") or []:
+        result = b.get("result") or {}
+        if not result:
+            b["rating_widgets"] = {}
+            continue
+        ratings = load_poster_ratings(b["poster_id"])
+        widgets = {}
+        for vidx in result.keys():
+            # ratings keys are ints from load_poster_ratings
+            try:
+                key_int = int(vidx)
+            except (TypeError, ValueError):
+                key_int = vidx
+            widgets[vidx] = render_rating_widget(
+                b["poster_id"], key_int, current=ratings.get(key_int))
+        b["rating_widgets"] = widgets
+
+
+@app.get("/batch/{batch_id}", response_class=HTMLResponse)
+async def batch_dashboard(request: Request, batch_id: str):
+    batch = BATCHES.get(batch_id)
+    if not batch:
+        return HTMLResponse("<p>Batch not found</p>", status_code=404)
+    _attach_batch_rating_widgets(batch)
+    return templates.TemplateResponse("batch_dashboard.html", {
+        "request": request, "batch": batch,
+    })
+
+
+@app.get("/batches", response_class=HTMLResponse)
+async def batches_list(request: Request):
+    """List the ten most recent batches from this server-process lifetime."""
+    items = sorted(
+        BATCHES.values(),
+        key=lambda b: b.get("started_at", ""),
+        reverse=True,
+    )[:10]
+    return templates.TemplateResponse("batches_list.html", {
+        "request": request, "batches": items,
+    })
+
+
+@app.get("/gallery", response_class=HTMLResponse)
+async def gallery(request: Request):
+    """Show every poster variant in the posters/ dir grouped by poster_id,
+    with thumbnails, SVG download and rating widget per variant. Works
+    regardless of whether the batch is in-memory - the filesystem is source
+    of truth.
+    """
+    posters_dir = root_path / "posters"
+    groups: dict[str, list[dict]] = {}
+    for png in posters_dir.glob("*.png"):
+        name = png.stem
+        # Skip the _bg side files
+        if name.endswith("_bg"):
+            continue
+        # Expect <poster_id>_v<n>.png or just <poster_id>.png
+        if "_v" in name:
+            pid, _, vstr = name.rpartition("_v")
+            try:
+                vidx = int(vstr)
+            except ValueError:
+                continue
+        else:
+            pid, vidx = name, 0
+        mtime = png.stat().st_mtime
+        groups.setdefault(pid, []).append({
+            "variant": vidx,
+            "filename": png.name,
+            "has_sidecar": (posters_dir / f"{name}.json").exists(),
+            "mtime": mtime,
+        })
+    # Sort variants inside each group, and groups by most recent variant mtime
+    for pid, variants in groups.items():
+        variants.sort(key=lambda v: v["variant"])
+    posters = []
+    for pid, variants in groups.items():
+        # If batch prefix suffix present (e.g. "foo__abc123"), display the
+        # clean name and keep the full id for rating / download paths.
+        if "__" in pid:
+            display, _, run_suffix = pid.rpartition("__")
+        else:
+            display, run_suffix = pid, ""
+        posters.append({
+            "poster_id": pid,
+            "display_name": display,
+            "run_suffix": run_suffix,
+            "variants": variants,
+            "mtime": max(v["mtime"] for v in variants),
+        })
+    posters.sort(key=lambda p: p["mtime"], reverse=True)
+
+    # Attach rating widgets per variant
+    for p in posters:
+        ratings = load_poster_ratings(p["poster_id"])
+        for v in p["variants"]:
+            v["rating_widget"] = render_rating_widget(
+                p["poster_id"], v["variant"], current=ratings.get(v["variant"]))
+
+    return templates.TemplateResponse("gallery.html", {
+        "request": request, "posters": posters,
+    })
+
+
+@app.post("/gallery/delete-variant")
+async def gallery_delete_variant(request: Request, poster_id: str = Form(...), variant: int = Form(...)):
+    """Delete a single variant: its PNG, _bg PNG, and sidecar JSON. Ratings log
+    is append-only and left alone."""
+    posters_dir = root_path / "posters"
+    removed = []
+    for name in (f"{poster_id}_v{variant}.png",
+                 f"{poster_id}_v{variant}_bg.png",
+                 f"{poster_id}_v{variant}.json"):
+        p = posters_dir / name
+        if p.exists():
+            p.unlink()
+            removed.append(name)
+    add_log(f"Gallery: deleted variant {poster_id}_v{variant} ({len(removed)} files)")
+    return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/gallery"})
+
+
+@app.post("/gallery/delete-poster")
+async def gallery_delete_poster(request: Request, poster_id: str = Form(...)):
+    """Delete every file for a poster_id: all variants' PNGs, _bg PNGs and JSONs."""
+    posters_dir = root_path / "posters"
+    removed = []
+    for p in posters_dir.glob(f"{poster_id}_v*"):
+        p.unlink()
+        removed.append(p.name)
+    # Also handle the no-variant case (just <poster_id>.png / .json)
+    for name in (f"{poster_id}.png", f"{poster_id}_bg.png", f"{poster_id}.json"):
+        p = posters_dir / name
+        if p.exists():
+            p.unlink()
+            removed.append(name)
+    add_log(f"Gallery: deleted poster {poster_id} ({len(removed)} files)")
+    return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/gallery"})
+
+
+@app.get("/batch/{batch_id}/summary")
+async def batch_summary_download(batch_id: str):
+    """Serve the batch's summary.md file."""
+    batch = BATCHES.get(batch_id)
+    if not batch or not batch.get("summary_path"):
+        return HTMLResponse("<p>Summary not available yet</p>", status_code=404)
+    path = root_path / batch["summary_path"]
+    if not path.exists():
+        return HTMLResponse("<p>Summary file missing</p>", status_code=404)
+    return FileResponse(path=path, filename=f"batch_{batch_id}_summary.md",
+                        media_type="text/markdown")
+
+
+@app.get("/batch/{batch_id}/status", response_class=HTMLResponse)
+async def batch_status_fragment(request: Request, batch_id: str):
+    batch = BATCHES.get(batch_id)
+    if not batch:
+        return HTMLResponse("")
+    _attach_batch_rating_widgets(batch)
+    response = templates.TemplateResponse("batch_dashboard_fragment.html", {
+        "request": request, "batch": batch,
+    })
+    # Once the batch reaches a terminal state, tell HTMX to stop polling by
+    # removing the triggering element's interval via HX-Reswap header. The
+    # dashboard template also re-renders without the trigger on a full page
+    # load, so this covers the case where the user is watching live.
+    if batch.get("status") in ("complete", "error"):
+        # 'none swap:0s' effectively cancels further auto-triggered polls by
+        # the surrounding hx-trigger="every 2s" when combined with the
+        # dashboard template's condition on page reload.
+        response.headers["HX-Trigger-After-Swap"] = "batch-terminal"
+    return response
+
+
+async def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants: int):
+    """Background task: drive all briefs through the three phases.
+    Reuses Pipeline.phase_* methods directly to avoid shelling out.
+    Updates BATCHES[batch_id] as progress advances."""
+    from generation.pipeline import Pipeline
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    batch = BATCHES[batch_id]
+    batch["status"] = "running"
+    run_dir = root_path / "runs" / datetime.now().strftime("%Y-%m-%d_%H%M")
+    (run_dir / "logs").mkdir(parents=True, exist_ok=True)
+    os.environ["POSTER_LOG_DIR"] = str(run_dir / "logs")
+    # Write poster outputs to the standard posters/ dir so the existing
+    # /posters static mount serves them. run_dir only holds the logs.
+    posters_dir = root_path / "posters"
+    posters_dir.mkdir(parents=True, exist_ok=True)
+    batch["run_dir"] = str(run_dir)
+    batch["posters_dir"] = str(posters_dir)
+
+    def _set_brief_status(match_id: str, **updates):
+        # `match_id` is whatever poster_id the brief currently has in the
+        # dict - i.e. the id used to *find* the brief. `updates` may include
+        # a new `poster_id` to rename the brief going forward.
+        for b in batch["briefs"]:
+            if b["poster_id"] == match_id:
+                b.update(updates)
+                return
+
+    try:
+        # Build one Pipeline per brief up front, carry its slot through phases.
+        pipes: list[dict] = []
+        # Prefix poster_ids with a short batch-id slug so successive runs
+        # of the same brief don't overwrite each other's PNGs/sidecars and
+        # every run is preserved in the gallery.
+        run_prefix = batch_id[:6]
+        for p in parsed:
+            brief = p["poster_json"]
+            original_poster_id = brief["poster_id"]
+            # Tag a unique, collision-free poster_id onto this run's pipeline.
+            unique_poster_id = f"{original_poster_id}__{run_prefix}"
+            brief["poster_id"] = unique_poster_id
+            pipe = Pipeline(poster_input=brief)
+            # Keep the original poster_id discoverable on the batch briefs
+            # list so the dashboard shows the name the user actually typed.
+            _set_brief_status(original_poster_id,
+                              status="queued",
+                              poster_id=unique_poster_id,
+                              original_poster_id=original_poster_id)
+            pipes.append({
+                "pipeline": pipe,
+                "poster_id": unique_poster_id,
+                "original_poster_id": original_poster_id,
+                "brief": brief,
+                "out_path": posters_dir / f"{unique_poster_id}.png",
+                "designs": None, "layouts": None, "bgs": None,
+            })
+
+        # Phase 1: design + visual-pick layout, concurrent across briefs.
+        batch["phase"] = "design+layout"
+        batch["phase_started_at"] = datetime.now().isoformat()
+        add_log(f"Batch {batch_id} phase 1 (design+layout)")
+
+        def _phase1(p):
+            _set_brief_status(p["poster_id"], status="design+layout", stage="design")
+            d, l = p["pipeline"].phase_design_and_layout(num_variants)
+            p["designs"] = d
+            p["layouts"] = l
+            _set_brief_status(p["poster_id"], status="layout_done", stage="image_pending")
+
+        def _run_p1(p):
+            try:
+                _phase1(p)
+            except Exception as e:
+                _set_brief_status(p["poster_id"], status="failed",
+                                  error=f"phase1: {type(e).__name__}: {e}")
+                raise
+
+        with ThreadPoolExecutor(max_workers=max(1, len(pipes))) as pool:
+            list(pool.map(lambda p: (_run_p1(p) if p.get("pipeline") else None), pipes))
+
+        # Phase 2: image gen sequentially across all (brief, variant) pairs.
+        batch["phase"] = "image_gen"
+        batch["phase_started_at"] = datetime.now().isoformat()
+        add_log(f"Batch {batch_id} phase 2 (image gen, sequential)")
+
+        for p in pipes:
+            if not p.get("designs"):
+                continue  # earlier failure; skip
+            _set_brief_status(p["poster_id"], status="image_gen", stage="image")
+            bgs = {}
+            try:
+                for i in range(num_variants):
+                    bgs[i] = p["pipeline"].phase_image_gen(p["designs"], p["layouts"], i)
+                p["bgs"] = bgs
+                _set_brief_status(p["poster_id"], status="image_done", stage="finish_pending")
+            except Exception as e:
+                _set_brief_status(p["poster_id"], status="failed",
+                                  error=f"phase2: {type(e).__name__}: {e}")
+
+        # Phase 3: VLM + typography + render + compose, concurrent across all variants.
+        batch["phase"] = "finish"
+        batch["phase_started_at"] = datetime.now().isoformat()
+        add_log(f"Batch {batch_id} phase 3 (finish)")
+
+        def _phase3(p):
+            _set_brief_status(p["poster_id"], status="finish", stage="vlm+typo+render")
+            try:
+                res = p["pipeline"].phase_finish(p["designs"], p["layouts"], p["bgs"],
+                                                  str(p["out_path"]))
+                _set_brief_status(p["poster_id"], status="complete", stage="done",
+                                  result={k: str(v) for k, v in res.items()})
+            except Exception as e:
+                _set_brief_status(p["poster_id"], status="failed",
+                                  error=f"phase3: {type(e).__name__}: {e}")
+
+        ready = [p for p in pipes if p.get("bgs")]
+        with ThreadPoolExecutor(max_workers=max(1, len(ready))) as pool:
+            list(pool.map(_phase3, ready))
+
+        batch["status"] = "complete"
+        batch["phase"] = "done"
+        batch["completed_at"] = datetime.now().isoformat()
+        add_log(f"Batch {batch_id} complete")
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        batch["status"] = "error"
+        batch["phase"] = "error"
+        batch["error"] = f"{type(e).__name__}: {e}"
+        add_log(f"ERROR Batch {batch_id} — {e}")
+
+    # Write batch-level summary.md and manifest.jsonl into run_dir so the
+    # dashboard can link to them and the run leaves the same artifacts as
+    # the CLI batch_briefs path. Best-effort; failures here are non-fatal.
+    try:
+        started = datetime.fromisoformat(batch["started_at"]).timestamp()
+        total_wall = time.time() - started
+        result_records = []
+        for b in batch["briefs"]:
+            ok = b.get("status") == "complete"
+            rec = {
+                "brief": b.get("filename", b["poster_id"]),
+                "poster_id": b["poster_id"],
+                "ok": ok,
+                "elapsed_s": 0.0,  # per-brief not tracked in UI path; leave 0
+                "variants": num_variants,
+            }
+            if ok:
+                rec["result"] = b.get("result") or {}
+            else:
+                rec["error"] = b.get("error") or "unknown"
+            result_records.append(rec)
+
+        from tools.batch_briefs import _write_summary as _bb_write_summary
+        summary_path = _bb_write_summary(run_dir, result_records, num_variants, total_wall)
+        batch["summary_path"] = str(summary_path.relative_to(root_path))
+
+        manifest_path = run_dir / "manifest.jsonl"
+        with manifest_path.open("w", encoding="utf-8") as f:
+            for r in result_records:
+                f.write(json.dumps(r, default=str) + "\n")
+        batch["manifest_path"] = str(manifest_path.relative_to(root_path))
+        add_log(f"Batch {batch_id} summary written to {summary_path}")
+
+        # Persist the full BATCHES[batch_id] dict so it can be reloaded after
+        # a server restart. We strip non-serialisable fields.
+        _persist_batch(batch_id, run_dir)
+    except Exception as e:
+        add_log(f"Batch {batch_id} summary write failed: {e}")
 
 
 # ── Admin ──

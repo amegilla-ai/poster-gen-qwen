@@ -2,7 +2,7 @@
 import json
 import time
 from generation.pipeline import Pipeline
-from utilities.config import LLM_BASE_MODEL
+from utilities.config import LLM_BASE_MODEL, no_think_suffix
 from utilities.logging import log, start_log, summary_log, log_config_with_refine
 
 
@@ -109,9 +109,14 @@ class PipelinePostRender(Pipeline):
             "elements": layout_data["elements"],
             "palette": layout_data.get("palette") or self.poster_input.get("palette", {}),
         }
-        user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2) + " /no_think"
+        user_message = prompt + "\n\nLayout:\n" + json.dumps(context, indent=2) + no_think_suffix()
         response = self.client.generate_with_image(user_message, rendered_poster, model=LLM_BASE_MODEL)
-        return self.client.parse_json_response(response)
+        try:
+            return self.client.parse_json_response(response, stage="postrender-vlm")
+        except ValueError:
+            # Postrender refinement failing just means no further tweaks this
+            # iteration. Return empty so the refinement loop makes a no-op pass.
+            return {"elements": []}
 
     def _merge_postrender(self, base, updates):
         result = dict(base)

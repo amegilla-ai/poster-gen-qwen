@@ -1,0 +1,92 @@
+<div class="card" style="margin-bottom:1rem;">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+    <div>
+      <div class="field-label">
+        Status:
+        <span style="color:
+          {%- if batch.status == 'complete' %}#2e8b57
+          {%- elif batch.status == 'error' %}#c0392b
+          {%- elif batch.status == 'running' %}#d69000
+          {%- else %}var(--muted){% endif %};">
+          {{ batch.status }}{% if batch.phase and batch.status == 'running' %} — {{ batch.phase }}{% endif %}
+        </span>
+      </div>
+      <div style="font-size:0.62rem; color:var(--muted);">
+        Started {{ batch.started_at }} · {{ batch.num_briefs }} briefs × {{ batch.num_variants }} variants = {{ batch.num_briefs * batch.num_variants }} images
+        {% if batch.completed_at %}· Completed {{ batch.completed_at }}{% endif %}
+      </div>
+      {% if batch.error %}
+      <div style="font-size:0.65rem; color:#c0392b; margin-top:0.3rem;">{{ batch.error }}</div>
+      {% endif %}
+    </div>
+    <div style="display:flex; gap:0.4rem; align-items:center;">
+      {% if batch.summary_path %}
+        <a href="/batch/{{ batch.id }}/summary" class="btn ghost" style="font-size:0.6rem;" target="_blank">↓ summary.md</a>
+      {% endif %}
+      {% if batch.run_dir %}
+        <span style="font-size:0.58rem; color:var(--muted);">run: {{ batch.run_dir.split('/')[-1] }}</span>
+      {% endif %}
+      {% if batch.status in ['complete','error'] %}
+        <span class="btn ghost" style="pointer-events:none; font-size:0.6rem;">polling stopped</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if batch.parse_errors %}
+<div class="card" style="border-left:4px solid #d69000; margin-bottom:1rem;">
+  <div class="field-label">Parse warnings</div>
+  <ul style="font-size:0.62rem; margin:0.3rem 0 0 1rem; color:var(--muted);">
+    {% for e in batch.parse_errors %}<li>{{ e }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:0.8rem;">
+  {% for b in batch.briefs %}
+  <div class="card" style="padding:0.8rem;">
+    <div style="font-size:0.66rem; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ b.filename }}</div>
+    <div style="font-size:0.58rem; color:var(--muted); margin-bottom:0.4rem;">{{ b.poster_id }}</div>
+
+    <div style="font-size:0.62rem; margin-bottom:0.3rem;">
+      <span style="color:
+        {%- if b.status == 'complete' %}#2e8b57
+        {%- elif b.status == 'failed' %}#c0392b
+        {%- elif b.status in ['image_gen','design+layout','finish'] %}#d69000
+        {%- else %}var(--muted){% endif %};">
+        {{ b.status }}
+      </span>
+      {% if b.stage %}<span style="color:var(--muted);"> — {{ b.stage }}</span>{% endif %}
+    </div>
+
+    {% if b.result %}
+      <div style="display:grid; grid-template-columns:repeat({{ b.result|length if b.result|length <= 2 else 2 }}, 1fr); gap:0.5rem; margin-top:0.4rem;">
+        {% for vidx, path in b.result.items()|sort %}
+          {% set filename = path.split('/')[-1] %}
+          <div style="display:flex; flex-direction:column; gap:0.3rem;">
+            <a href="/posters/{{ filename }}" target="_blank"
+               style="display:block; line-height:0;">
+              <img src="/posters/{{ filename }}"
+                   style="width:100%; border:1px solid var(--rule); display:block;"
+                   alt="variant {{ vidx }}">
+            </a>
+            <div style="font-size:0.58rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
+              <span>variant {{ vidx }}</span>
+              <span>
+                <a href="/posters/{{ filename }}" download style="font-size:0.58rem;">png</a>
+                &middot;
+                <a href="/svg/{{ b.poster_id }}/{{ vidx }}" style="font-size:0.58rem;">svg</a>
+              </span>
+            </div>
+            {% if b.rating_widgets and b.rating_widgets.get(vidx) %}
+              {{ b.rating_widgets[vidx]|safe }}
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% elif b.error %}
+      <div style="font-size:0.58rem; color:#c0392b; margin-top:0.3rem; word-break:break-word;">{{ b.error }}</div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>

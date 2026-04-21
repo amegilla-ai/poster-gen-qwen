@@ -64,7 +64,35 @@ If the answer is NO, delete the sentence.
 INSTRUCTIONS
 ═══════════════════════════════
 
-1. final_image_prompt
+1. brief_anchors
+   - REQUIRED. A JSON array of 4 to 8 double-quoted strings. Each string
+     is a short phrase (2-6 words) naming a non-negotiable visual
+     component of this brief.
+   - The field value MUST be valid JSON: `["phrase one", "phrase two", ...]`.
+     No dashes, no bullet markers, no YAML list syntax, no HTML tags.
+     Every element is a quoted string separated by commas.
+   - Extract anchors from user_subject + design_brief + user_poster_style.
+     Cover:
+     a. The core subject format (what kind of thing it is, e.g.
+        "illuminated manuscript page" not "medieval thing").
+     b. Named palette directives (exact colour names or families when
+        the brief lists them).
+     c. Distinctive motifs or named patterns (e.g. "Borre knotwork",
+        "crayon scribbles", "mid-century journey map").
+   - Anchors are POSITIVE visual components only. State what IS in the
+     image. Do not list things the brief says to avoid; FLUX.2 Klein
+     does not use negative prompts.
+   - These anchors are a CONTRACT. Every anchor MUST appear, at least
+     by clear paraphrase, in final_image_prompt below. Embellish around
+     them but do not substitute them.
+   - Self-check before finalising: re-read final_image_prompt and
+     verify each anchor is present (or clearly paraphrased). If any
+     anchor is missing, rewrite the prose.
+
+   Example of a valid brief_anchors value (format only; pick your own content):
+   ["illuminated manuscript page", "jewel-tone palette", "Borre knotwork border", "gold leaf highlights"]
+
+2. final_image_prompt
    - REQUIRED. MUST NOT BE EMPTY.
    - Optimized for FLUX.2 Klein. Canvas dimensions and orientation are provided in the INPUT block — write the prompt to suit that aspect ratio and orientation.
    - 60–120 words. One flowing paragraph. Single line only. No line breaks.
@@ -135,17 +163,6 @@ INSTRUCTIONS
       character authentic to the named style — woven naturally into the prose, not appended
       as a keyword list.
 
-2. final_negative_prompt
-   - REQUIRED. Single line. No line breaks.
-   - Comma-separated suppression list.
-   - Always include:
-     "text, words, letters, numbers, watermark, signature, blurry, out of focus,
-      photorealistic, 3d render, generic composition, centered subject with empty background,
-      symmetrical dead-center framing, floating subject, muddy colors, overblended gradients,
-      stock photo lighting, bokeh"
-   - Lens flare: include for flat/graphic styles (WPA, Bauhaus, Constructivism, Art Deco).
-     Omit for organic/illustrated styles (Art Nouveau, Psychedelic).
-
 3. style_tags
    - Choose exactly 5 tags from the ALLOWED VOCABULARY below. No other tags.
    - Tags are visual/image style only - no font, type, or text descriptors.
@@ -201,8 +218,8 @@ OUTPUT FORMAT
 ═══════════════════════════════
 
 {
+  "brief_anchors": ["anchor one", "anchor two", "anchor three", "anchor four"],
   "final_image_prompt": "",
-  "final_negative_prompt": "",
   "style_tags": [],
   "font_style_tags": "display font description; body font description",
   "palette": {
