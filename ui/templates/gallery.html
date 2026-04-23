@@ -6,6 +6,29 @@
 <div class="page-title">All Posters</div>
 <div class="page-desc">Every poster in the posters/ directory, grouped by brief. Rate, download PNG, download editable SVG. Most recent first.</div>
 
+<!-- Flush disk space: deletes posters, rendered intermediates, and per-run logs
+     older than the cutoff. Preserves anything flagged as a good image or rated
+     loved/preferred. Two-click confirm: preview first, then delete. -->
+<div style="display:flex; gap:0.5rem; align-items:center; margin:0.75rem 0; font-size:0.65rem;">
+  <span style="color:var(--muted);">Disk cleanup:</span>
+  <label style="color:var(--muted);">
+    keep last
+    <input type="number" id="keep-days" value="2" min="0" max="30"
+           style="width:3rem; padding:0.15rem 0.3rem; font-size:0.65rem; margin:0 0.25rem;">
+    days
+  </label>
+  <button class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem;"
+          hx-post="/gallery/flush/preview"
+          hx-include="#keep-days"
+          hx-target="#flush-panel" hx-swap="innerHTML">
+    🧹 Preview flush
+  </button>
+  <span style="color:var(--muted); font-size:0.58rem;">
+    protects kept posters + flagged-good images + loved/preferred ratings
+  </span>
+</div>
+<div id="flush-panel" style="margin-bottom:0.75rem;"></div>
+
 {% if not posters %}
 <div class="card" style="margin-top:1rem;">
   <div style="font-size:0.7rem; color:var(--muted);">No posters yet in <code>posters/</code>.</div>
@@ -38,12 +61,37 @@
                alt="variant {{ v.variant }}">
         </a>
         <div style="font-size:0.58rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:0.3rem;">
-          <span>variant {{ v.variant }}</span>
+          <span>
+            variant {{ v.variant }}
+            {% if v.has_sidecar %}
+              {% if v.template_id %}
+                {% if v.template_rating == 'loved' %}
+                  {% set rbg = '#ffd9e6' %}{% set rfg = '#b2003d' %}{% set ricon = '💖' %}{% set rtitle = 'loved (rating boost)' %}
+                {% elif v.template_rating == 'preferred' %}
+                  {% set rbg = '#d9f2e1' %}{% set rfg = '#1b6b2e' %}{% set ricon = '👍' %}{% set rtitle = 'preferred (rating boost)' %}
+                {% elif v.template_rating == 'rejected' %}
+                  {% set rbg = '#f5d7d7' %}{% set rfg = '#9e1f1f' %}{% set ricon = '👎' %}{% set rtitle = 'rejected (surfaced as last-resort)' %}
+                {% else %}
+                  {% set rbg = '#e6eefc' %}{% set rfg = '#0d4fa0' %}{% set ricon = '🧩' %}{% set rtitle = 'unrated template (exploration slot)' %}
+                {% endif %}
+                <span title="{{ ricon }} {{ rtitle }} · Template: {{ v.template_id }}"
+                      style="margin-left:0.3rem; padding:0.05rem 0.3rem; background:{{ rbg }}; color:{{ rfg }}; border-radius:3px; font-size:0.52rem;">
+                  {{ ricon }} {{ v.template_id[:14] }}{% if v.template_id|length > 14 %}…{% endif %}
+                </span>
+              {% else %}
+                <span title="Pure-LLM generated layout (no template)"
+                      style="margin-left:0.3rem; padding:0.05rem 0.3rem; background:#fff3d9; color:#8b5a00; border-radius:3px; font-size:0.52rem;">
+                  📝 LLM
+                </span>
+              {% endif %}
+            {% endif %}
+          </span>
           <span style="white-space:nowrap;">
             <a href="/posters/{{ v.filename }}" download style="font-size:0.58rem;">png</a>
             {% if v.has_sidecar %}
             &middot;
-            <a href="/svg/{{ p.poster_id }}/{{ v.variant }}" style="font-size:0.58rem;">svg</a>
+            <a href="/posters/{{ p.poster_id }}_v{{ v.variant }}.svg" download
+               style="font-size:0.58rem;">svg</a>
             {% endif %}
             &middot;
             <a href="#" style="font-size:0.58rem; color:var(--error);"

@@ -234,6 +234,9 @@ class Pipeline:
 
     def generate_batch(self, num_variants=3, output_path="posters/", on_variant_done=None):
         start_log(self.id)
+        # Stash so _stage_layout can identify the last variant index for the
+        # LLM-wildcard variant (LAYOUT_LLM_VARIANT_ENABLED).
+        self._num_variants_for_layout = num_variants
         if hasattr(self, 'refine_iterations'):
             from utilities.logging import log_config_with_refine
             log_config_with_refine(self.id, self.refine_iterations)
@@ -376,6 +379,10 @@ class Pipeline:
         from a worker thread in an outer ThreadPoolExecutor.
         """
         start_log(self.id)
+        # Stash so _stage_layout can identify the last variant index for the
+        # LLM-wildcard variant (LAYOUT_LLM_VARIANT_ENABLED). Set here so it
+        # works even when visual-pick is disabled.
+        self._num_variants_for_layout = num_variants
         if hasattr(self, 'refine_iterations'):
             from utilities.logging import log_config_with_refine
             log_config_with_refine(self.id, self.refine_iterations)
@@ -512,6 +519,23 @@ class Pipeline:
         log(self.id, "Layout: start", variant=variant)
         summary_log(self.id, f"Layout: start", variant=variant)
 
+        # LLM-wildcard variant: when enabled, the last variant in the batch
+        # gets a pure-LLM generated layout instead of a template. Skips
+        # visual-pick entirely for that slot so we have a side-by-side
+        # comparison of template-driven vs LLM-imagined layouts.
+        num_variants = getattr(self, "_num_variants_for_layout", None)
+        if (_cfg.LAYOUT_LLM_VARIANT_ENABLED
+                and num_variants is not None
+                and variant is not None
+                and variant == num_variants - 1):
+            log(self.id, "Layout: LLM-wildcard variant - bypassing visual-pick",
+                variant=variant)
+            summary_log(self.id, "Layout: LLM-wildcard (pure LLM)", variant=variant)
+            predictor = LayoutPredictor(
+                self.client, self.prompts_dir, model=self.layout_model)
+            elements = predictor.predict_layout(self.poster_input, design_data)
+            return self._postprocess_layout(elements, design_data, variant, t0)
+
         # Visual-pick path precomputes all variants in one VLM call; individual
         # _stage_layout calls just fetch their pre-resolved result.
         if _cfg.LAYOUT_VISUAL_PICK_ENABLED:
@@ -550,6 +574,9 @@ class Pipeline:
         different rank position. Returns {variant_idx: layout_elements or None}.
         None for a variant means 'no candidates found - fall back'.
         """
+        # Stash for _stage_layout: lets it identify the last variant index
+        # when LAYOUT_LLM_VARIANT_ENABLED is on.
+        self._num_variants_for_layout = num_variants
         from utilities import config as _cfg
         from collections import Counter
         from generation.visual_pick_layout_predictor import VisualPickLayoutPredictor
@@ -761,18 +788,49 @@ class Pipeline:
             if el.get("_picked_template_id"):
                 template_id = el["_picked_template_id"]
                 break
+        # Look up the template's rating at sidecar-write time so the gallery
+        # can show why a template won. None for LLM-wildcard variants (no
+        # template_id) or unrated templates.
+        template_rating = None
+        if template_id:
+            try:
+                rpath = Path(__file__).resolve().parents[1] / "data" / "template_ratings.jsonl"
+                if rpath.exists():
+                    for line in rpath.read_text().splitlines():
+                        if not line.strip():
+                            continue
+                        rec = json.loads(line)
+                        if rec.get("id") == template_id:
+                            template_rating = rec.get("rating")
+                            break
+            except (OSError, json.JSONDecodeError):
+                pass
         sidecar = {
             "poster_id": self.id,
             "variant": v,
             "template_id": template_id,
+            "template_rating": template_rating,
             "canvas": typo.get("canvas", {}),
             "elements": typo.get("elements", []),
             "background_path": str(bg_path),
         }
         sidecar_path = Path(str(path).replace(".png", ".json"))
         sidecar_path.write_text(json.dumps(sidecar, indent=2))
+
+        # Write the co-generated text-layer SVG next to the PNG. Uses the
+        # same element state (including Pango's measured text heights) so
+        # the SVG opens in Inkscape looking identical to the PNG, with
+        # flowRoot regions still reflowable when the user drags the edges.
+        try:
+            from rendering.svg_writer import write_svg
+            svg_path = Path(str(path).replace(".png", ".svg"))
+            write_svg(sidecar, bg_path, svg_path)
+            log(self.id, f"SVG: wrote {svg_path.name}", variant=v)
+        except Exception as e:
+            log(self.id, f"SVG write failed (non-fatal): {e}", variant=v)
+
         save_total_s = time.time() - t_save
-        log(self.id, f"Save: done in {save_total_s:.1f}s → {path} (+sidecar)", variant=v)
+        log(self.id, f"Save: done in {save_total_s:.1f}s → {path} (+sidecar+svg)", variant=v)
         summary_log(self.id, f"Save: done in {save_total_s:.1f}s", variant=v)
         summary_log(self.id, f"[v{v}] Total: {time.time()-t_variant:.1f}s → {path}")
         return path
@@ -861,6 +919,14 @@ class Pipeline:
         ps_raw = style.get("poster_style", [])
         poster_style = ", ".join(ps_raw) if isinstance(ps_raw, list) else str(ps_raw)
 
+        # Pull the Typography Requirements block back out of design_context -
+        # it was built by build_poster_json from each selected style's
+        # typography_prompt + the user's text_style free-text, then stripped
+        # out of design_brief so the design LLM never saw it (to keep letter
+        # vocab out of final_image_prompt). Typography stage wants it.
+        user_typography_requirements = self._extract_typography_requirements(
+            style.get("design_context", "") or "")
+
         font_style_tags_raw = vlm_data.get("font_style_tags", "")
         # font_style_tags is a string from LoRA 1; guard against list in case of base model fallback
         if isinstance(font_style_tags_raw, list):
@@ -881,6 +947,10 @@ class Pipeline:
         tmpl = self._load_prompt("3_fonts_prompt.txt")
         prompt = tmpl.replace("{poster_style}", poster_style)
         prompt = prompt.replace("{font_style_tags}", font_style_tags)
+        prompt = prompt.replace(
+            "{user_typography_requirements}",
+            user_typography_requirements or "(none - rely on movement + font_style_tags)",
+        )
         user_message = prompt + "\n\nFont library:\n" + self.font_info + "\n\n" + json.dumps(typo_context, indent=2) + no_think_suffix()
 
         log(self.id, f"Typography: sending request — prompt ~{len(user_message)} chars, max_tokens={TYPOGRAPHY_MAX_TOKENS}", variant=variant)
@@ -941,6 +1011,28 @@ class Pipeline:
 
     def _sanitize_design_brief(self, design_context):
         return re.split(r"(?i)typography requirements\s*:", design_context)[0].strip()
+
+    def _extract_typography_requirements(self, design_context: str) -> str:
+        """Mirror of _sanitize_design_brief: returns the RIGHT half (Typography
+        Requirements + "User note" tail), up to the next top-level section
+        marker if any. Empty string when the block is absent.
+
+        This is the string built by build_poster_json from each selected
+        style's typography_prompt plus the user's text_style free-text; it's
+        the canonical per-movement typographic direction that should reach
+        the typography LLM (stage 5), while being excluded from design (stage
+        1) to avoid letter-shaped artifacts in final_image_prompt.
+        """
+        if not design_context:
+            return ""
+        parts = re.split(r"(?i)typography requirements\s*:", design_context, maxsplit=1)
+        if len(parts) < 2:
+            return ""
+        tail = parts[1]
+        # Stop at the next top-level section label (Custom User Notes is appended
+        # by build_poster_json after the typography block).
+        cut = re.split(r"(?i)custom user notes\s*:", tail, maxsplit=1)[0]
+        return cut.strip()
 
     def _summarize_typography(self, elements):
         desc = {"headline": "dominant display text", "subheading": "secondary display text",

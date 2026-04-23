@@ -52,15 +52,34 @@
 
       <div class="card" style="margin-top:1rem;">
         <div class="field-label">Suggested styles</div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:0.5rem;">
-          {% for style in styles_config %}
-          <label style="cursor:pointer; display:flex; align-items:center; gap:0.5rem; font-size:0.68rem;">
-            <input type="checkbox" name="styles" value="{{ style.name }}"
-              {% if style.name in styles %}checked{% endif %}>
-            {{ style.name }}
-          </label>
-          {% endfor %}
-        </div>
+        {% for cat in style_categories %}
+          {% set cat_styles = styles_by_category.get(cat.id, []) %}
+          {% if cat_styles %}
+            {# Auto-open categories that contain an AI-suggested style #}
+            {% set has_suggested = cat_styles|selectattr('name', 'in', styles)|list|length > 0 %}
+            <details style="margin-bottom:0.5rem; border:1px solid var(--rule); border-radius:4px;"
+                     {% if has_suggested %}open{% endif %}>
+              <summary style="cursor:pointer; padding:0.45rem 0.6rem; font-size:0.65rem;
+                              background:var(--cream, #f8f5ef); display:flex;
+                              justify-content:space-between; align-items:center;">
+                <span>{{ cat.name }}
+                  <span style="color:var(--muted); font-weight:300; font-size:0.58rem; margin-left:0.4rem;">
+                    {{ cat_styles|length }}
+                  </span>
+                </span>
+              </summary>
+              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:0.5rem; padding:0.6rem;">
+                {% for style in cat_styles %}
+                <label style="cursor:pointer; display:flex; align-items:center; gap:0.5rem; font-size:0.68rem;">
+                  <input type="checkbox" name="styles" value="{{ style.name }}"
+                    {% if style.name in styles %}checked{% endif %}>
+                  {{ style.name }}
+                </label>
+                {% endfor %}
+              </div>
+            </details>
+          {% endif %}
+        {% endfor %}
         <div class="annotation" style="margin-top:0.75rem;">AI suggested: {% for s in styles %}<span class="tag">{{ s }}</span>{% endfor %}. You can change these.</div>
       </div>
     </div>

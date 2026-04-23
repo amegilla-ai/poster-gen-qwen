@@ -10,6 +10,7 @@
   <input type="hidden" name="description"       value="{{ description }}">
   {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
   <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+  <input type="hidden" name="style_mode"        value="{{ style_mode or 'combine' }}">
   <input type="hidden" name="size_name"         value="{{ size_name }}">
   <input type="hidden" name="custom_width"      value="{{ custom_width }}">
   <input type="hidden" name="custom_height"     value="{{ custom_height }}">
@@ -26,6 +27,9 @@
         {% macro row(key, val) %}{% if val %}<div class="summary-row"><span class="summary-key">{{ key }}</span><span class="summary-val">{{ val }}</span></div>{% endif %}{% endmacro %}
         {{ row("Description", description[:90] + "…" if description|length > 90 else description) }}
         <div class="summary-row"><span class="summary-key">Styles</span><span class="summary-val">{% for s in styles %}<span class="tag">{{ s }}</span>{% endfor %}{% if not styles %}<span style="color:var(--rule);">—</span>{% endif %}</span></div>
+        {% if styles and styles|length > 1 %}
+        <div class="summary-row"><span class="summary-key">Style mode</span><span class="summary-val">{% if style_mode == 'per_style' %}Per-style fan-out ({{ styles|length }} posters){% else %}Combine (1 poster){% endif %}</span></div>
+        {% endif %}
         {{ row("Size", size_name + (" (custom)" if custom_width else "")) }}
         {{ row("Headline", headline) }}
         {{ row("Subheading", subheading) }}

@@ -356,6 +356,12 @@ def _draw_native_straight(cr, text, font_entry, x, y, w, h, params):
     if record:
         record(font_size)
 
+    # Record the actual measured text height so the SVG writer can size its
+    # flowRegion rect to exactly the space Pango used.
+    record_th = params.get("_record_text_height")
+    if record_th:
+        record_th(th)
+
     # Vertically centre within bbox
     text_y = y + (h - th) / 2
 
@@ -713,6 +719,8 @@ def render_poster_cairo(
                     # Callback the draw funcs use to record their final fitted
                     # font size, so the sidecar can emit accurate SVG sizing.
                     "_record_fitted_size":  lambda px, el=element: el.__setitem__("resolved_font_size_px", int(px)),
+                    # Records the measured text-block height for SVG region sizing.
+                    "_record_text_height":  lambda th, el=element: el.__setitem__("resolved_text_height_px", int(th)),
                 }
 
                 if "curve_strength" in element:

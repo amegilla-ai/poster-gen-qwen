@@ -11,6 +11,7 @@ bottom-anchored, edge-hugging, tight-centered, etc.).
 """
 import datetime as _dt
 import json
+import random
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -549,9 +550,17 @@ class VisualLayoutRetriever:
     def select(self, poster_json: dict, design_data: dict,
                k: int = 4,
                exclude_id: Optional[str] = None,
-               min_style_overlap: float = 0.0) -> List[dict]:
+               min_style_overlap: float = 0.0,
+               unrated_quota: int = 0) -> List[dict]:
         """Return up to K capacity-matching, archetype-diverse templates
         ranked by (shared_tags, fit_score, style_overlap).
+
+        `unrated_quota` (default 0) reserves that many of the K output slots
+        for UNRATED templates so the caller always sees exploration candidates
+        alongside the usual rated/loved picks. Clamped to [0, k]. Setting 0
+        preserves the original rating-weighted behaviour. When the unrated
+        pool is smaller than the quota, the reserved slots fall back to the
+        best remaining survivors (rated or not).
 
         Strategy:
           1. Structural pre-filter: element_count >= target, role composition covers target.
@@ -683,15 +692,49 @@ class VisualLayoutRetriever:
         if not filtered:
             filtered = survivors
 
-        # 4) Rank: shared_tags desc, role_fit_score desc (primary-role count
-        #    closeness), fit_score desc (existing capacity-based score),
-        #    style_overlap desc. Ratings are currently DISABLED pending a
-        #    better-covered ratings sidecar - with only a handful of rated
-        #    templates, rating-as-primary-key distorted selection away from
-        #    structurally-appropriate matches.
+        # 4) Rank the survivor pool by:
+        #    a. shared_tags desc  (primary: style overlap count)
+        #    b. role_fit_score desc  (primary-role count closeness)
+        #    c. rating_score desc  (loved=+2, preferred=+1, unrated=0, rejected=-1)
+        #       Lower-weight than tags/roles so ratings nudge rather than
+        #       dominate - addresses the earlier concern that rating-as-primary
+        #       distorted selection when the rated set was sparse.
+        #    d. fit_score desc  (capacity tightness)
+        #    e. style_overlap desc  (Jaccard)
+        #    f. random per-poster tiebreaker  so equally-scored templates
+        #       rotate across different posters instead of the same few
+        #       always winning on insertion-order alone. Seeded by poster_id
+        #       so reruns of the same brief pick the same templates.
+        _rating_weight = {"loved": 2, "preferred": 1, "rejected": -1}
+
         def _role_fit(row) -> float:
             return _role_fit_score(target_roles, row[0].get("slots") or [])
-        filtered.sort(key=lambda r: (r[3], _role_fit(r), r[5], r[2]), reverse=True)
+
+        def _rating_score(row) -> int:
+            return _rating_weight.get(row[0].get("_rating"), 0)
+
+        poster_id = poster_json.get("poster_id") or ""
+        rng = random.Random(hash(poster_id) & 0xFFFFFFFF)
+        # Stable per-row jitter: key by the template's `id` field (its filename).
+        # Same poster_id -> same jitter per template -> reproducible. Different
+        # poster_id -> different jitter -> equal-scored templates rotate.
+        jitter = {row[0].get("id"): rng.random() for row in filtered}
+
+        # Round fit_score and style_overlap to 1 decimal so "close enough"
+        # templates tie at the pre-jitter stage and rotation kicks in. Raw
+        # floats make every tuple unique and jitter never fires. A 0.95 fit
+        # and 0.91 fit are indistinguishable in practice.
+        filtered.sort(
+            key=lambda r: (
+                r[3],                      # shared_tags (exact int)
+                round(_role_fit(r), 1),    # role fit (quantised)
+                _rating_score(r),          # rating (-1/0/1/2)
+                round(r[5], 1),            # fit_score (quantised)
+                round(r[2], 1),            # style_overlap (quantised)
+                jitter.get(r[0].get("id"), 0.0),
+            ),
+            reverse=True,
+        )
         survivors = filtered
 
         # 5) Archetype-diverse pick. Coarsen key if not enough distinct archetypes.
@@ -711,31 +754,81 @@ class VisualLayoutRetriever:
             entry["_rating"] = tmpl.get("_rating")
             return entry
 
-        picked: List[dict] = []
-        for level in range(0, 7):
-            seen_keys = set()
-            picked = []
-            for row in survivors:
-                arch = row[1]
-                key = _archetype_key_level(arch, level)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                picked.append(_decorate(row))
-                if len(picked) >= k:
-                    break
-            if len(picked) >= k:
-                break
+        # Exploration quota: clamp to [0, k]. Split target count into rated
+        # and unrated phases so the user always sees `unrated_quota` fresh
+        # candidates in the output (guards against being stuck on the small
+        # set of already-rated templates).
+        q = max(0, min(unrated_quota, k))
+        target_rated = k - q
+        target_unrated = q
 
-        if len(picked) < k:
-            chosen_ids = {p["id"] for p in picked}
-            for row in survivors:
-                tmpl = row[0]
-                if tmpl["id"] in chosen_ids:
-                    continue
-                picked.append(_decorate(row))
-                if len(picked) >= k:
+        def _archetype_pick(pool, need, seen_keys=None):
+            """Archetype-diverse pick from `pool`, stopping at `need` picks.
+            Walks increasing archetype coarsening levels until it can fill
+            the quota. `seen_keys` carries across multiple calls so phase-2
+            picks don't duplicate phase-1 archetype signatures.
+            """
+            if seen_keys is None:
+                seen_keys = set()
+            picked_rows = []
+            for level in range(0, 7):
+                local_seen = set(seen_keys)
+                trial = []
+                for row in pool:
+                    key = _archetype_key_level(row[1], level)
+                    if key in local_seen:
+                        continue
+                    local_seen.add(key)
+                    trial.append(row)
+                    if len(trial) >= need:
+                        break
+                if len(trial) >= need:
+                    picked_rows = trial
+                    seen_keys.update(local_seen)
                     break
+                # Remember best partial in case level=6 still short
+                if len(trial) > len(picked_rows):
+                    picked_rows = trial
+                    best_seen = local_seen
+            else:
+                seen_keys.update(best_seen)
+            return picked_rows, seen_keys
+
+        rated_pool = [r for r in survivors if r[0].get("_rating") in ("loved", "preferred")]
+        unrated_pool = [r for r in survivors if r[0].get("_rating") is None]
+
+        seen_archetypes: set = set()
+        picked_rows: List = []
+
+        # Phase 1: fill the rated slots from rated-only pool. If the rated
+        # pool can't fill them, we'll backfill from the full pool below.
+        if target_rated > 0:
+            rated_picks, seen_archetypes = _archetype_pick(
+                rated_pool, target_rated, seen_archetypes)
+            picked_rows.extend(rated_picks)
+
+        # Phase 2: fill the unrated slots from unrated-only pool, respecting
+        # archetypes already used by phase-1 picks.
+        if target_unrated > 0:
+            unrated_picks, seen_archetypes = _archetype_pick(
+                unrated_pool, target_unrated, seen_archetypes)
+            picked_rows.extend(unrated_picks)
+
+        # Backfill: if either pool was too thin to hit its quota, top up
+        # from the full ranked pool (any rating) skipping anything already
+        # picked.
+        if len(picked_rows) < k:
+            chosen_ids = {row[0].get("id") for row in picked_rows}
+            for row in survivors:
+                tid = row[0].get("id")
+                if tid in chosen_ids:
+                    continue
+                picked_rows.append(row)
+                chosen_ids.add(tid)
+                if len(picked_rows) >= k:
+                    break
+
+        picked = [_decorate(row) for row in picked_rows]
 
         self._log_selection(poster_json, target_slots, target_style,
                             final_pass=chosen_pass if chosen_pass is not None else -1,

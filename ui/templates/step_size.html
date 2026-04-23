@@ -12,6 +12,7 @@
   <input type="hidden" name="description" value="{{ description }}">
   {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
   <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+  <input type="hidden" name="style_mode" value="{{ style_mode or 'combine' }}">
 
   <div class="card" style="margin-bottom:1.25rem;">
     <div class="field-label">Preset sizes</div>

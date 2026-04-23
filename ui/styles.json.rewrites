@@ -1,0 +1,53 @@
+{
+  "_spec": "Order: form language -> palette -> mark-making -> material. ~50-70 words. Flowing prose. Palette as character (saturation, temperature, count, register) - specific colours only when definitional to the movement. Appearance only, no composition abstractions.",
+
+  "Bauhaus": {
+    "before": "Bauhaus design language: Use bold geometric primitives (circles, triangles, rectangles). Layout follows a strict 'form follows function' logic. High contrast, primary color accents on a light grey background. Layout should feel mathematically balanced but experimental.",
+    "after":  "Circles, triangles, and rectangles as the core visual vocabulary, reductive and graphic rather than illustrative. Restricted palette of a few saturated primaries contrasted against neutral grounds, high-contrast and flat. Solid color fills with crisp but slightly imperfect edges, occasional print misregistration, no gradients or rendering. Ink on matte paper with subtle grain visible beneath the color blocks."
+  },
+
+  "Cuban Silkscreen": {
+    "before": "Cuban silkscreen aesthetic: bright colours in flat screenprinted blocks. Portraits, fists, doves, and global-south imagery in high-contrast two- or three-colour separations.",
+    "after":  "Bold figurative icons - portraits, raised fists, doves, stylized people - reduced to a few flat shapes per subject. Highly saturated two- or three-color separations with strong hue contrast against a warm paper ground. Screenprint layers with visible edge bleed and slight ink pooling at register points, occasional halftone dots in shaded zones. Silkscreen ink on heavy cream stock, absorbent and matte."
+  },
+
+  "Vaporwave": {
+    "before": "Vaporwave aesthetic: pink-to-purple pastel gradients, Greek marble busts, palm silhouettes, grid horizons, Windows 95 UI, Japanese katakana fragments.",
+    "after":  "Classical marble busts, silhouetted palms, and chrome 3D text floating over receding grid horizons. Pastel palette leaning magenta and cyan, airy and soft-key with occasional neon accents - colour is definitional to this movement. Digitally airbrushed with gradient bands, chromatic aberration fringing edges, pixel-sharp UI elements sitting beside blurred photographic cutouts. Simulated low-resolution render with visible VHS scanlines and subtle JPEG artifacting."
+  },
+
+  "Letterpress": {
+    "before": "Letterpress aesthetic: Limited ink colors on off-white paper stock. Handcrafted, tactile aesthetic with visible ink impression texture and a carefully composed physical feel.",
+    "after":  "Restrained compositions of a few large forms, often type-led with modest illustrative elements in wood- or linocut character. Limited palette of muted earth-register inks on warm off-white stock, two or three colors at most. Deep bite impression visible as debossed edges, ink coverage uneven at high density, slight halo and kiss of paper grain through solids. Heavy cotton or rag stock with a soft tactile surface."
+  },
+
+  "Latin Lotería": {
+    "before": "Mexian Lotería aesthetic: Folk illustrations of sun, moon, mermaid, devil, and other icons in flat painterly rendering, each framed by a decorative border. Primary colours of blue, yellow, red, green and pink",
+    "after":  "Single bold folk icon - sun, moon, mermaid, devil, star, rose - centered within a rectangular ornamental border, with an optional numeral or name band below. Saturated high-contrast palette spanning warm and cool primaries, polychrome and cheerful. Flat painterly brush application with clear outlines, minimal shading, occasional dotted or dashed border patterns. Printed on thin card stock with slight paper yellowing and visible lithographic dot grain."
+  },
+
+  "Risograph": {
+    "before": "Risograph aesthetic: two to four spot colours (fluorescent pink, federal blue, yellow, teal) overprinted with visible misregistration. Grainy halftone dots, paper grain, slight smudging.",
+    "after":  "Simplified figures and objects reduced to broad shapes with chunky silhouettes, zine-like and slightly naive. Two to four spot colors with a bias toward fluorescent pink, federal blue, sunflower yellow, and teal; specific hues are definitional - combinations feel deliberately limited. Coarse halftone dots visible across every fill, layer misregistration offsetting each color slightly, ink smudging and uneven ink density. Matte uncoated paper with fibrous grain showing through the ink."
+  },
+
+  "Japanese Woodblock": {
+    "before": "Japanese Ukiyo-e Woodblock style: Asymmetric and atmospheric composition. Use bold outlines and flat areas of color with subtle gradation. Warm cream paper tone and motifs of nature.",
+    "after":  "Flowing natural motifs - waves, wind-bent trees, birds, figures in flowing robes - drawn with bold curving outlines and flat planes of color. Restrained palette of indigo, faded earth reds, moss green, and soft warm creams, low-saturation and muted. Hand-carved block character with slightly uneven line weights, subtle tonal gradations (bokashi) at color edges, flat areas interrupted by fine wood grain. Warm cream washi paper with visible fiber, slight ink absorption at edges."
+  },
+
+  "Memphis Design": {
+    "before": "Memphis aesthetic: pastel pink, mint, yellow, and turquoise with black. Squiggles, confetti, checkerboards, and bold geometric shapes arranged playfully against flat backgrounds.",
+    "after":  "Playful assemblages of squiggles, confetti dots, chunky triangles, zigzags, and checkerboards scattered across the frame, graphic and toy-like. Pastel palette of soft pink, mint, buttery yellow, and turquoise punctuated by hard black lines and shapes - colors are definitional. Flat vector-clean fills with crisp edges, no gradients, patterns sitting starkly against solid backgrounds. Printed or digital matte flat surface with no texture."
+  },
+
+  "Sashiko": {
+    "before": "Sashiko aesthetic: Indigo-dyed fabric with white cotton thread forming geometric patterns - waves, diamonds, hexagons, interlocking stars.",
+    "after":  "Repeating geometric patterns - wave lattices, interlocking diamonds, hexagons, and star grids - covering the surface in rhythmic counted-stitch arrays. Strictly limited palette of deep indigo cloth and ecru-white thread, two colors only and definitional to the craft. Visible running-stitch marks forming every line with slight thread-end irregularities, small gaps where stitches meet, mild pilling from wear. Woven indigo cotton cloth with a slubbed handloom texture beneath the stitched patterns."
+  },
+
+  "WPA Style": {
+    "before": "WPA New Deal era aesthetic: Flat illustrative style using earthy greens and warm creams. Use bold silhouetted figures and a strong sense of civic purpose.",
+    "after":  "Heroic silhouetted workers, landscapes, and civic scenes rendered as simplified figures against broad flat planes, dignified and monumental. Warm earthy palette of burnt orange, mustard, forest green, brick red, and warm cream, 4-5 colors at most with muted low-key saturation. Posterized flat fills with hand-printed screen texture, subtle registration offset, occasional halftone dots in shaded zones. Thick uncoated poster stock with visible paper tooth and slight warm yellowing."
+  }
+}

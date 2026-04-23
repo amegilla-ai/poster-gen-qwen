@@ -34,9 +34,18 @@ class LLMClient:
     def generate(self, prompt: str, model: str = None, system_prompt: str = None,
                  temperature: float = 0.7, top_p: float = 0.8, top_k: int = 20,
                  max_tokens: int = 4096, presence_penalty: float = 0.0,
-                 repetition_penalty: float = 1.0, **kwargs) -> str:
-        """Generate text via OpenAI-compatible chat completions API."""
-        from utilities.config import LLM_BASE_MODEL, LLM_REQUEST_TIMEOUT
+                 repetition_penalty: float = 1.0,
+                 schema: dict | None = None, **kwargs) -> str:
+        """Generate text via OpenAI-compatible chat completions API.
+
+        If `schema` is a JSON Schema dict and LLM_GUIDED_JSON_ENABLED is true,
+        it is attached to extra_body["guided_json"] so vLLM constrains output
+        to the schema via xgrammar. Only applied when the vLLM backend is in
+        use - other backends silently ignore.
+        """
+        from utilities.config import (
+            LLM_BASE_MODEL, LLM_REQUEST_TIMEOUT, LLM_GUIDED_JSON_ENABLED, LLM_BACKEND
+        )
         model = model or LLM_BASE_MODEL
 
         messages = []
@@ -50,6 +59,16 @@ class LLMClient:
             max_tokens=max_tokens, presence_penalty=presence_penalty,
             repetition_penalty=repetition_penalty,
         )
+        if schema and LLM_GUIDED_JSON_ENABLED and LLM_BACKEND == "vllm":
+            # vLLM's /v1/chat/completions accepts guided_json as a TOP-LEVEL
+            # field on the POST body. `extra_body` is an OpenAI Python SDK
+            # construct that flattens its contents into the request - when
+            # we POST raw JSON directly, vLLM sees "extra_body" as an
+            # unknown key and silently ignores its contents, so the
+            # sampler-time schema constraint never fires. Setting it at the
+            # top level is the correct wire format.
+            payload["guided_json"] = schema
+            payload.setdefault("extra_body", {})["guided_json"] = schema
 
         logger.debug(f"LLM request: model={model} lora={payload.get('lora')} endpoint={self._url()}")
         resp = self._session.post(self._url(), json=payload, timeout=LLM_REQUEST_TIMEOUT)
@@ -143,17 +162,82 @@ class LLMClient:
         try:
             return json.loads(content)
         except json.JSONDecodeError:
-            sanitized = re.sub(r",\s*([}\]])", r"\1", content)
+            pass
+
+        # Retry 1: strip trailing commas before closing brackets (LLMs drop these in)
+        sanitized = re.sub(r",\s*([}\]])", r"\1", content)
+        try:
+            return json.loads(sanitized)
+        except json.JSONDecodeError:
+            pass
+
+        # Retry 2: strip stray non-ASCII characters that landed in STRUCTURAL
+        # positions (between a list/object boundary and the next token). Gemma
+        # and other multilingual models occasionally sample a CJK glyph where
+        # whitespace should be, e.g. `,\n나    "modernist"`. Those glyphs are
+        # never legal JSON structure, so stripping them between , [ { and "
+        # recovers the doc without touching string contents.
+        #
+        # This pattern matches: a structural boundary (, [ { : or newline after
+        # one of those), followed by one-or-more non-ASCII chars, followed by
+        # whitespace or a quote. We only strip the non-ASCII run.
+        repaired = re.sub(
+            r'([,\[\{:]\s*)[^\x00-\x7f]+(\s*["\[\{])',
+            r'\1\2',
+            sanitized,
+        )
+        if repaired != sanitized:
             try:
-                return json.loads(sanitized)
-            except json.JSONDecodeError as e:
-                # Full content goes to the log; caller decides recovery.
-                logger.error(
-                    f"JSON parse failure (stage={stage}): {e}\n"
-                    f"--- Full content ({len(content)} chars) ---\n{content}\n"
-                    f"--- End content ---"
+                result = json.loads(repaired)
+                logger.warning(
+                    f"JSON recovered (stage={stage}) after stripping "
+                    f"non-ASCII garbage from structural positions"
                 )
-                raise ValueError(
-                    f"JSON parse failure (stage={stage}) at char "
-                    f"{getattr(e, 'pos', '?')}: {e.msg}"
-                ) from e
+                return result
+            except json.JSONDecodeError:
+                pass
+            # Update sanitized so the error log below shows what we attempted
+            sanitized = repaired
+
+        # Retry 3: collapse double/leading commas. Another Gemma-NVFP4 quirk -
+        # stray `,` appears where whitespace should be, e.g.
+        # `"nature",\n,    "illustration"`. Fix by collapsing "," runs to a
+        # single comma and stripping commas immediately after an opening
+        # bracket. Never touches inside strings because the regex is anchored
+        # on structural characters.
+        collapsed = re.sub(r",(\s*,)+", ",", sanitized)        # ",," -> ","
+        collapsed = re.sub(r"([\[\{])\s*,", r"\1", collapsed)  # "[," or "{," -> "[" / "{"
+        # Strip stray standalone punctuation on its own line inside arrays/
+        # objects, e.g. Gemma occasionally emits `-   "nature",` where the
+        # hyphen is not valid JSON. Drop any run of non-alphanumeric, non-
+        # structural characters that sits between a `,` (or `[`/`{`) and
+        # the next quote/bracket.
+        collapsed = re.sub(
+            r'([,\[\{]\s*)[^\s\w"\[\{\}\]:]+(\s*["\[\{])',
+            r'\1\2',
+            collapsed,
+        )
+        if collapsed != sanitized:
+            try:
+                result = json.loads(collapsed)
+                logger.warning(
+                    f"JSON recovered (stage={stage}) after collapsing stray commas/punctuation"
+                )
+                return result
+            except json.JSONDecodeError:
+                pass
+            sanitized = collapsed
+
+        try:
+            return json.loads(sanitized)
+        except json.JSONDecodeError as e:
+            # Full content goes to the log; caller decides recovery.
+            logger.error(
+                f"JSON parse failure (stage={stage}): {e}\n"
+                f"--- Full content ({len(content)} chars) ---\n{content}\n"
+                f"--- End content ---"
+            )
+            raise ValueError(
+                f"JSON parse failure (stage={stage}) at char "
+                f"{getattr(e, 'pos', '?')}: {e.msg}"
+            ) from e

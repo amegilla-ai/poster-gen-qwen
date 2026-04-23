@@ -498,3 +498,25 @@ Block-wise FP8 quantization without calibration data produces garbage output. Th
 
 **Serving merged_both with --quantization fp8**
 Triton rotary kernel crash on SM121 (GB10). Root cause: bf16 vision weights + fp8 text in same model triggers a kernel path that fails on this GPU. The original FP8 model works because it was purpose-built as FP8.
+
+## Per-style fan-out + UI event-loop fix [2026-04-23]
+
+After these changes the UI must be restarted to pick up the new route signatures.
+
+Restart UI:
+
+```bash
+pkill -f 'uvicorn main:app' ; cd /home/haidij/Projects/poster-gen-qwen/ui && uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Test the fan-out helper directly (no containers needed):
+
+```bash
+python3 -c "from generation.style_fanout import expand_brief_styles; b={'poster_id':'demo','style':{'poster_style':[['Art Deco','Horror'],['Letterpress']],'style_mode':'per_style'},'canvas':{},'elements':[]}; [print(x['poster_id'], x['style']['poster_style']) for x in expand_brief_styles(b)]"
+```
+
+CLI batch with a per-style brief (expanded to run_dir/expanded_briefs/):
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && PIPELINE_PHASE_GATED=true python3 -m tools.batch_briefs path/to/brief_with_per_style.json --variants 2 --workers 3
+```

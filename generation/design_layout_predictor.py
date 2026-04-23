@@ -13,6 +13,7 @@ class DesignPredictor:
 
     def predict_design(self, poster_input, temperature=0.8, **kwargs):
         from utilities.config import DESIGN_TOP_P, DESIGN_TOP_K, DESIGN_MAX_TOKENS, DESIGN_PRESENCE_PENALTY
+        from generation.schemas import DESIGN_STAGE_SCHEMA
         prompt = (self.prompts_dir / "1_design_prompt.txt").read_text(encoding="utf-8")
         user_message = prompt + "\n\nINPUT:\n" + json.dumps(poster_input, indent=2) + no_think_suffix()
         response = self.client.generate(
@@ -20,6 +21,7 @@ class DesignPredictor:
             system_prompt="You are a poster design engine. Respond in English only. Output ONLY valid JSON.",
             temperature=temperature, top_p=DESIGN_TOP_P, top_k=DESIGN_TOP_K,
             max_tokens=DESIGN_MAX_TOKENS, presence_penalty=DESIGN_PRESENCE_PENALTY,
+            schema=DESIGN_STAGE_SCHEMA,
             **kwargs,
         )
         try:

@@ -253,7 +253,11 @@ class VisualPickLayoutPredictor:
         Returns None if retrieval finds no structural matches (caller -> Plan B).
         """
         logger.info("visual-pick: retrieving structural candidates...")
-        candidates = self.retriever.select(poster_json, design_data, k=self.k)
+        from utilities.config import LAYOUT_PICK_UNRATED_QUOTA
+        candidates = self.retriever.select(
+            poster_json, design_data, k=self.k,
+            unrated_quota=LAYOUT_PICK_UNRATED_QUOTA,
+        )
         if not candidates:
             logger.info("visual-pick: no structural candidates - Plan B needed")
             return None

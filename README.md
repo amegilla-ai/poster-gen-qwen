@@ -2,13 +2,16 @@
 
 A FastAPI + HTMX app that generates designed posters on an NVIDIA DGX Spark (Grace-Blackwell GB10). The pipeline combines a single vLLM server for LLM + VLM work with a patched ComfyUI container for image generation. Posters are composed end-to-end from a brief: background image, layout-aware text placement, typography, and render.
 
-## Quick status (2026-04-22)
+## Quick status (2026-04-23)
 
 - Runs on DGX Spark GB10 with 128 GB unified memory. Production baseline.
 - **Image gen**: FLUX.2 Klein 9B (NVFP4) via the patched `comfyui-spark` container, regional workflow with text-zone mask. 4B NVFP4 and BF16 variants are also wired - pipeline picks the workflow from `COMFY_FLUX_SIZE` / `COMFY_USE_NVFP4` / `COMFY_WORKFLOW_REGIONAL` env flags.
 - **LLM + VLM**: Gemma-4-26B-A4B-it NVFP4 served by vLLM on port 8005. Handles design, layout ranking, VLM background analysis, and typography. Qwen3.5-35B-A3B-FP8 and Qwen3.6-35B-A3B-FP8 compose files are also wired as admin-UI A/B options.
 - **Layout**: template retrieval + multimodal VLM ranking (visual-pick). LoRA-based layout generation is **paused** (`LORA_*_ENABLED=false`) pending MoE fine-tuning; infrastructure and adapter paths remain in place for pickup.
-- **Batch runner**: `tools/batch_briefs.py` with phase-gated orchestration, meant as a production path for multi-brief runs. UI wiring is planned, not yet done.
+- **Styles**: 109 movements across 9 categories, loaded from `ui/styles.json` (hot-editable). The `/style` page groups by category with collapsible sections. Visual prompts are structured form language -> palette -> mark-making -> material so FLUX gets appearance-led direction rather than composition abstractions.
+- **Style fan-out**: one brief can expand into N posters via `style.style_mode="per_style"`. Supports per-poster multi-tag stacks (`list[list[str]]`) from JSON. Fan-out auto-routes to the batch dashboard.
+- **Batch runner**: `tools/batch_briefs.py` (CLI) and `/upload-batch-json` (UI) both use the phase-gated runner. One failed brief no longer aborts a batch - phase isolation + JSON sanitizer retries + vLLM `guided_json` constraints keep partial batches alive.
+- **Gallery tools**: rate (loved/preferred/rejected → template ratings), flag as good image (prompt archive), keep (protected archive), preview-and-flush for disk cleanup.
 
 ## Sample run
 
@@ -34,9 +37,25 @@ One of four input paths:
     v
   Brief JSON: canvas, style, background_description, elements
     |
- 1. Design            - image prompt, palette, style tags (base LLM)
+    v
+  Style fan-out   - if style.style_mode=per_style with 2+ stacks, one brief
+                    expands into N briefs (one per style) via
+                    generation/style_fanout.py. Each expanded brief has its
+                    design_context rebuilt from that brief's stack so style
+                    direction doesn't leak across siblings. Always routes
+                    through the batch dashboard when it fires.
     |
- 2. Layout            - visual-pick: retrieve templates + VLM rank
+ 1. Design            - image prompt, palette, style tags (base LLM).
+                        Output constrained by vLLM guided_json (xgrammar)
+                        to DESIGN_STAGE_SCHEMA so parse failures are
+                        impossible at the sampler level. Schema lives in
+                        generation/schemas.py.
+    |
+ 2. Layout            - visual-pick by default: retrieve templates + VLM
+                        contact-sheet rank. LAYOUT_LLM_VARIANT_ENABLED=true
+                        reserves the LAST variant slot for a pure-LLM
+                        generated layout as a creative wildcard - the
+                        remaining N-1 variants stay template-driven.
     |
  3. Image gen         - FLUX.2 Klein (size from COMFY_FLUX_SIZE, 9B default)
                         via ComfyUI; prompt conditioned on the chosen layout.
@@ -48,11 +67,25 @@ One of four input paths:
                         through only if <=150 canvas units; larger moves
                         revert to the template bbox)
     |
- 5. Typography        - font family, weight, style (base LLM)
+ 5. Typography        - font family, weight, style (base LLM). Reads both
+                        the design LLM's font_style_tags output AND the
+                        user's typographic intent (movement typography_prompt
+                        + text_style free-text) pulled back out of the
+                        design_context Typography Requirements block. This
+                        extraction is how per-movement typographic direction
+                        reaches the typography stage without contaminating
+                        the image prompt.
     |
- 6. Render (Cairo)    - compose text layer onto background
+ 6. Render (Cairo) + co-generated SVG
+                      - compose text layer onto background.
+                        Pango's actual measured text height is captured
+                        during the PNG render and fed into rendering/
+                        svg_writer.py which emits a matching flowRoot-based
+                        editable SVG next to the PNG. Background is inlined
+                        as base64 so the SVG is self-contained (single-file
+                        download, opens in Inkscape anywhere).
     |
-Output PNG + sidecar JSON (can be downloaded as editable SVG)
+Output: PNG + sidecar JSON + editable SVG (Inkscape flowRoot, reflows on resize)
 ```
 
 With `LAYOUT_FIRST_ENABLED=false`, image gen and layout run in parallel. Faster but the image is generated without knowledge of text placement. Kept as a fallback.
@@ -69,8 +102,16 @@ target elements (role, chars, lines, words)
                      its chars/lines (greedy bipartite, 3-pass strict->relaxed->bbox-fallback)
 [3] style cascade    prefer templates sharing the most style tags, walking
                      threshold down to 0 so mismatch doesn't starve retrieval
-[4] rank             by (rating_score, shared_tags, fit_score, style_overlap)
-[5] archetype-diverse pick   walk ranked list, skip duplicate bbox archetypes
+[4] rank             by (shared_tags, role_fit, rating_score, fit_score,
+                     style_overlap, random_tiebreaker). Scores are quantised
+                     so close-fit templates tie and the per-brief-seeded
+                     random tiebreaker rotates equally-scored picks across
+                     different briefs.
+[5] exploration      LAYOUT_PICK_UNRATED_QUOTA reserves N of the top-k slots
+                     for UNRATED templates. Default 1 (with k=4): 3 rated
+                     + 1 wildcard. Ensures the user keeps seeing fresh
+                     templates instead of rotating only through rated ones.
+[6] archetype-diverse pick   walk ranked list, skip duplicate bbox archetypes
                              until k candidates
       |
 k candidates -> contact sheet -> A3B multimodal VLM ranks -> variant N uses rank N
@@ -78,7 +119,7 @@ k candidates -> contact sheet -> A3B multimodal VLM ranks -> variant N uses rank
 
 Each picked template keeps its `bbox`, alignment, rotation, and layout type. Target element text metrics are injected into the assigned slot so downstream stages see the right content. Full spec: `docs/template-selection.md`.
 
-**Ratings sidecar** (`data/template_ratings.jsonl`): templates can be marked `loved`, `preferred`, or `rejected`. Rating is the primary sort key at rank time (`loved > preferred > unrated > rejected`), with structural fit as the tiebreaker. Rejected templates still fall through as a last resort if nothing better matches. Written by the Results-page rating workflow in the UI.
+**Ratings sidecar** (`data/template_ratings.jsonl`): templates can be marked `loved`, `preferred`, or `rejected`. Rating is a mid-weight sort signal (below shared_tags and role_fit, above fit_score and style_overlap): `loved=+2, preferred=+1, unrated=0, rejected=-1`. Rejected templates fall through only as a last resort if nothing better matches. Written by the Results-page rating workflow in the UI.
 
 **Why not LLM layout generation right now?** Successive LoRA fine-tunes produced safe layouts, and slot resizing either collided adjacent slots or shrank text below legibility. Curated templates keep layouts in the design space of real posters. The LLM paths remain wired as fallbacks (`LAYOUT_VISUAL_PICK_ENABLED=false` for pure-LLM, `LAYOUT_FEWSHOT_ENABLED=true` for retrieval-augmented LLM). LoRA 2 will be revisited once MoE fine-tuning is working.
 
@@ -86,7 +127,7 @@ Each picked template keeps its `bbox`, alignment, rotation, and layout type. Tar
 
 A poster has two sources of style tags: what the user picks, and what the design LLM generates.
 
-**User-picked styles.** The UI (`/style` page) shows a curated gallery of ~31 movements (Bauhaus, Swiss, Constructivism, Art Deco, Vaporwave, Cyberpunk, Risograph, Botanical, ...). Each is defined in `ui/config.py::STYLES` with a short description, a `visual_prompt` (how the image should feel), and a `typography_prompt` (how the text should feel). Users can select one or more. These land in the brief as `style.poster_style`.
+**User-picked styles.** The UI (`/style` page) shows a curated gallery of ~110 movements (Bauhaus, Swiss, Constructivism, Art Deco, Cyberpunk, Risograph, Japanese Woodblock, Vaporwave, Sashiko, Kilim, ...) grouped into 9 categories (Classical & Print, Historical & Regional, Contemporary Design, Street & Graffiti, Music & Subculture, Regional & Folk, Gaming & Digital, Fiber & Textile, Material & Craft). Styles and categories live in `ui/styles.json`; `ui/config.py` loads and validates them at startup. Each style has a short description, a `visual_prompt` (how the image should feel, structured form->palette->marks->material), and a `typography_prompt` (how the text should feel). Users can select one or more across any category. These land in the brief as `style.poster_style`.
 
 **Design-stage tags.** The design LLM returns its own `style_tags` in the design JSON (see `prompts/1_design_prompt.txt` for the controlled vocabulary it picks from). The pipeline merges user tags with design tags before retrieval, with user tags taking priority when present.
 
@@ -95,11 +136,11 @@ A poster has two sources of style tags: what the user picks, and what the design
 **Where tags drive the pipeline.**
 
 - **Retrieval (visual-pick stage 3)**: templates ranked by shared-tag overlap with the brief's normalised tags. Cascade walks the overlap threshold down to 0 so unusual combinations still return candidates.
-- **Design prompt**: user-selected styles' `visual_prompt` strings are concatenated into the design LLM's system prompt so the generated image prompt matches the requested movement.
-- **Typography**: `typography_prompt` strings feed the typography LLM for font choice and hierarchy.
+- **Design prompt**: the UI bundles each selected style's `visual_prompt` and `typography_prompt` into `style.design_context`. The design LLM sees the `visual_prompt` portion as its `design_brief` (stage 1 splits on "Typography Requirements:") and emits `font_style_tags` that reflect both movement and user text-style notes.
+- **Typography**: stage 5 receives BOTH the design LLM's `font_style_tags` output AND the raw per-movement `typography_prompt` strings + user `text_style` free-text. The typography stage pulls the "Typography Requirements" block back out of `design_context` (the same block that's stripped from the design LLM's input to keep font vocabulary out of the image prompt) and passes it to the typography LLM as a hard constraint. Movement-specific typographic direction therefore reaches font selection directly, not only indirectly via the design LLM.
 - **VLM ranking**: the contact-sheet ranking call sees the style tags too, so the ranker can reward templates whose visual character fits the movement.
 
-Bottom line: **tag normalisation means capitalisation and punctuation don't matter**, but the exact tag vocabulary does - a brief asking for "Constructivism" will retrieve different templates than one asking for "Constructivist". When authoring briefs outside the UI, the safest set of tags is the `STYLES[*].name` list in `ui/config.py`.
+Bottom line: capitalisation, spacing, and common variants are handled automatically - `"Art Deco"`, `"art-deco"`, and `"art_deco_style"` all fold to the same canonical tag. What matters for retrieval is whether the canonical tag appears in `data/layout_index.jsonl` (the training corpus). Tags not in the index are dropped from retrieval with a log line (`visual-pick: dropped N out-of-vocab tags`) but still influence the design and typography prompts. When authoring briefs outside the UI, picking from `ui/styles.json` is the safest starting point; if a style you need isn't in `layout_index.jsonl` yet, `tools/retag_posters.py` adds it on the next retag pass.
 
 ### Layout path: LLM generation (fallback)
 
@@ -152,6 +193,14 @@ phase 3  VLM + typography + render  all variants concurrent               (vLLM-
 Measured on a 6-image batch: **412 s interleaved -> 325 s phased (-21 %)**. ComfyUI per-image drops back to bench speed (~19 s instead of ~37 s contended). Savings scale linearly with batch size. See `docs/comfy-mem.md` for the full analysis.
 
 Existing paths are untouched; the flag just dispatches to a different batch-level runner.
+
+### Reliability
+
+Three independent defences against LLM-output failures in batch runs:
+
+1. **`guided_json` schema constraint** (`utilities/llm_client.py` + `generation/schemas.py`). The design stage attaches `DESIGN_STAGE_SCHEMA` on every vLLM request as a top-level `guided_json` field on the POST body. xgrammar masks tokens whose next-step choice would violate the schema, so the model cannot produce malformed JSON, wrong palette arity, invalid `background_tone`, or missing required keys. Toggled by `LLM_GUIDED_JSON_ENABLED` (default true).
+2. **JSON sanitizer retries** (`utilities/llm_client.py::parse_json_response`). Three recovery passes if parsing still fails: strip trailing commas, strip non-ASCII glyphs in structural positions (Gemma-NVFP4 occasionally samples CJK chars where whitespace should go), collapse double/leading commas. Each pass logs a `WARNING` on success.
+3. **Phase isolation** (`ui/main.py::run_batch_phase_gated`). One failed brief cannot abort the batch. Each phase catches per-brief exceptions, marks the brief `failed`, and continues. Phases 2 and 3 skip briefs that already failed upstream.
 
 ## Setup
 
@@ -246,7 +295,8 @@ Example (what the UI produces, and what a hand-authored brief should match):
 | `poster_id` | optional | generated uuid | Deterministic id for outputs. `batch_briefs` fills in `<filename-stem>_<uuid8>` if missing. |
 | `canvas.width` / `canvas.height` | yes | Size step (preset or custom) | Pixels. FLUX rounds to multiples of 8/16; the compositor resizes the text layer to match. |
 | `canvas.orientation` | yes | derived from dimensions | `portrait` / `landscape` / `square`. Informational. |
-| `style.poster_style` | yes | Style step (checkbox gallery) | List of style-movement names, e.g. `["Bauhaus", "Minimalist"]`. Normalised to snake_case internally. Drives retrieval and the design prompt. |
+| `style.poster_style` | yes | Style step (checkbox gallery) | Style-movement names. Shape depends on `style_mode` - see "Per-style fan-out" below. In combine mode: `list[str]`, e.g. `["Bauhaus", "Minimalist"]`. In per-style mode: `list[str]` (one poster per tag) or `list[list[str]]` (each inner list is one poster's style stack). Normalised to snake_case internally. |
+| `style.style_mode` | optional | Style step radio | `"combine"` (default) merges all selected styles into one poster. `"per_style"` fans out into N posters, one per style stack. See "Per-style fan-out" below. |
 | `style.design_context` | optional | built from the chosen movement's `visual_prompt` + `typography_prompt` + user text-style note + free-text | Concatenated into the design prompt. If you hand-author, a plain free-text paragraph about mood / palette / composition is fine. |
 | `background_description` | yes | Describe step | Natural-language description of the background image you want (no text in it - text lands later). 30-60 words is a good range. |
 | `elements[].order` | yes | position in list | 0-indexed, unique per element. |
@@ -264,8 +314,32 @@ Any single role can be omitted but mismatch between `elements` and the template 
 
 - `background_description` should describe the background you want _without_ text in it. Text is placed in later stages. Phrases like "negative space at the top third for type" in `design_context` steer the design prompt to leave room.
 - More than one style tag is fine and often better; the retrieval cascade walks the overlap threshold down to 0 so extra tags don't starve candidates.
-- When authoring a brief outside the UI, the safest set of `poster_style` values is the `STYLES[*].name` list in `ui/config.py`.
+- When authoring a brief outside the UI, `poster_style` values should come from `ui/styles.json` (that's what the UI uses). Case and punctuation don't matter - the retriever folds variants automatically.
 - `test_posters/*.json` has worked examples across different canvases, roles, and styles.
+
+#### Per-style fan-out
+
+By default (`style_mode: "combine"`), all selected styles merge into one poster. Variants within that poster differ only by design-LLM temperature.
+
+With `style_mode: "per_style"`, one brief fans out into multiple briefs - one per style stack - each of which still gets its full temperature-variant ladder. Two accepted shapes for `poster_style`:
+
+```json
+// Flat list: one poster per tag. Wizard UI produces this when
+// the user ticks the per-style radio and selects N styles.
+{"style": {"poster_style": ["Bauhaus", "Art Deco", "Risograph"], "style_mode": "per_style"}}
+// -> 3 posters, each using one style, each with its own variants
+```
+
+```json
+// Nested list: each inner array is one poster's style stack.
+// JSON-only - lets power users mix tags per poster.
+{"style": {"poster_style": [["Art Deco", "Horror"], ["Letterpress"]], "style_mode": "per_style"}}
+// -> 2 posters: poster 1 combines "Art Deco" + "Horror"; poster 2 uses "Letterpress" alone
+```
+
+A single stack in `per_style` mode silently degrades to `combine` (no fan-out). Two or more stacks always route through the batch dashboard, whether triggered from the wizard, `/upload-json`, `/upload-batch-json`, or `tools/batch_briefs.py`.
+
+Output naming: expanded posters get a slug suffix on `poster_id` -  `mybrief__art_deco-and-horror_v0.png`, `mybrief__letterpress_v0.png`. Stacks of multiple tags are joined with `-and-`; long slugs truncate with a short hash. Expansion is implemented in `generation/style_fanout.py`.
 
 ### Environment variables
 
@@ -294,6 +368,9 @@ COMFY_WORKFLOW_REGIONAL=true     # route image gen through regional workflow + t
 COMFY_USE_NVFP4=true             # use NVFP4-quantised klein UNet (size from COMFY_FLUX_SIZE)
 COMFY_FLUX_SIZE=4b               # "4b" (default, benchmarked) or "9b" (untested on current container)
 PIPELINE_PHASE_GATED=false       # true: use phased batch_briefs runner (recommended for multi-brief)
+LLM_GUIDED_JSON_ENABLED=true     # constrain design-stage output via vLLM guided_json (xgrammar)
+LAYOUT_LLM_VARIANT_ENABLED=true  # reserve the last variant slot for a pure-LLM layout (wildcard)
+LAYOUT_PICK_UNRATED_QUOTA=2      # of k retrieved templates, reserve N slots for UNRATED (exploration)
 
 # Token limits
 TYPOGRAPHY_MAX_TOKENS=2000
@@ -304,14 +381,21 @@ VLM_MAX_TOKENS=4096
 
 1. **Vibe** (optional) - enter one sentence; LLM generates copy + visual direction
 2. **Describe** - natural-language brief for concept, mood, purpose
-3. **Style** - pick one or more style movements (Bauhaus, WPA, Art Deco, etc.)
+3. **Style** - pick one or more movements from 132 styles in 9 collapsible categories. Toggle **Combine** (one poster, merged styles) vs **Per-style fan-out** (one poster per style, routes to the batch dashboard).
 4. **Size** - preset (Instagram, A3, etc.) or custom pixel dimensions
 5. **Text** - headline, subheading, body, tagline, typographic-style description
 6. **Review** - summary + pipeline / variant options
 7. **Generating** - live per-stage progress; partial variants appear as each completes
-8. **Results** - download PNG or editable SVG; **rate the generated poster** to inform future template prioritisation; regenerate with same inputs
+8. **Results** - download PNG or editable SVG; **rate, flag, or keep** the generated poster (see Gallery below); regenerate with same inputs
 
-Poster ratings from the Results page feed `data/template_ratings.jsonl`. At retrieval time, templates are sorted by rating priority (`loved` > `preferred` > unrated > `rejected`) as the primary ranking signal, then by structural fit. Rejected templates are not removed - they can still surface when nothing better matches the target shape.
+## Gallery (`/gallery`)
+
+Every poster grouped by brief. Each variant has three independent signals plus disk tools:
+
+- **Rate** (💖 loved / 👍 preferred / 👎 rejected) - feeds `data/template_ratings.jsonl` keyed by `template_id`. At retrieval time, templates are sorted by rating priority (`loved` > `preferred` > unrated > `rejected`) as the primary ranking signal, then by structural fit. Rejected templates still surface when nothing better matches.
+- **Flag as good image** (🚩) - copies the raw background PNG into `data/image_good_examples/` and appends a record to `index.jsonl` with the final FLUX prompt, design LLM output, and layout placement. Prompt archive for future image research.
+- **Keep** (📌) - copies the sidecar JSON + background PNG into `data/kept_posters/`, plus an `index.jsonl` record with the full brief + design output. Explicit "protect this variant from any future flush." Self-sufficient payload for regeneration.
+- **Flush** - preview-and-confirm disk cleanup. Deletes `posters/`, `ui/rendered/`, `runs/`, and `logs/` files older than N days (default 2), preserving kept / flagged / rated variants per-variant (not per poster_id - flagging v1 does not protect v0/v2/v3).
 
 ## Admin UI
 
@@ -344,8 +428,9 @@ The sidecar JSON is what `tools/render_svg.py` (and the UI Download SVG button) 
 
 ```
 ui/
-  main.py                          FastAPI app + job queue + admin routes
-  config.py                        Styles, size presets, model registry
+  main.py                          FastAPI app + job queue + admin routes + gallery (rate/flag/keep/flush)
+  config.py                        Loader for styles.json + size presets + model registry
+  styles.json                      132 style movements across 9 categories (source of truth)
   templates/                       Jinja2 + HTMX templates
 
 generation/
@@ -361,6 +446,8 @@ generation/
   layout_thumbnail.py              Contact-sheet renderer for visual-pick VLM
   poster_composition.py            Background + text layer compositor
   text_zone_mask.py                Regional-workflow mask builder + calm-prompt
+  style_fanout.py                  Per-style brief expansion (list -> N briefs, design_context rebuild)
+  schemas.py                       JSON Schemas for vLLM guided_json (design stage)
   Flux2-Klein-4B-Regional-NVFP4.json  Regional ComfyUI workflow used by default
   Flux2-Klein-4B.json              Non-regional fallback workflow
   Flux2-Klein-9B.json              9B workflow (not re-benchmarked post-migration)

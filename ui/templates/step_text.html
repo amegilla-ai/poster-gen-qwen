@@ -12,6 +12,7 @@
   <input type="hidden" name="description" value="{{ description }}">
   {% for s in styles %}<input type="hidden" name="styles" value="{{ s }}">{% endfor %}
   <input type="hidden" name="custom_style_desc" value="{{ custom_style_desc }}">
+  <input type="hidden" name="style_mode" value="{{ style_mode or 'combine' }}">
   <input type="hidden" name="size_name" value="{{ size_name }}">
   <input type="hidden" name="custom_width" value="{{ custom_width }}">
   <input type="hidden" name="custom_height" value="{{ custom_height }}">

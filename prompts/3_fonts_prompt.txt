@@ -13,9 +13,10 @@ You are a typography expert selecting fonts for a poster design.
 **Step 2 — Assign from your chosen system only.**
 
 ## Selection Priority
-1. font_style_tags — treat as a hard constraint
-2. poster_style movement
-3. element role and readability
+1. user_typography_requirements — if present, treat as the HIGHEST priority hard constraint. This is the user's and movement's explicit typographic direction; pick fonts that express it.
+2. font_style_tags — hard constraint
+3. poster_style movement
+4. element role and readability
 
 ## Font Selection Guidelines
 - Headlines: Bold, impactful fonts that grab attention
@@ -31,6 +32,7 @@ variant: normal|small-caps
 
 ## Poster Context
 - Style: {poster_style}
+- User typography requirements (highest priority when non-empty): {user_typography_requirements}
 - Font style tags (hard constraint): {font_style_tags}
 
 The font library is listed below. The `family` field MUST be an exact name from that list — copy it exactly, do not describe or invent font names.

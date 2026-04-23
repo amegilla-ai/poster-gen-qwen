@@ -90,6 +90,16 @@ LAYOUT_VISUAL_PICK_DEBUG_DUMP = os.getenv("LAYOUT_VISUAL_PICK_DEBUG_DUMP", "").s
 # When false, skip the VLM ranking call and use retrieval order directly.
 # Saves ~5s per batch. Useful for A/B comparison of VLM-ranked vs retrieval-order.
 LAYOUT_VISUAL_PICK_USE_VLM = os.getenv("LAYOUT_VISUAL_PICK_USE_VLM", "true").lower() == "true"
+# Exploration quota: reserve N of the top-k picks for unrated templates so the
+# user is always exposed to new options, not locked to the small set they've
+# already rated. Clamped to [0, k]. Default 1 -> one exploration slot per
+# batch; k-1 rated/loved templates + 1 wildcard unrated.
+LAYOUT_PICK_UNRATED_QUOTA = int(os.getenv("LAYOUT_PICK_UNRATED_QUOTA", "1") or "1")
+# When true, the LAST variant index in each batch is assigned a pure-LLM
+# generated layout instead of a visual-pick template. Wildcard for comparison:
+# N variants = (N-1) template-driven + 1 LLM-generated. No retrieval context
+# in the LLM call (that's the few-shot path). Off by default.
+LAYOUT_LLM_VARIANT_ENABLED = os.getenv("LAYOUT_LLM_VARIANT_ENABLED", "false").lower() == "true"
 
 # ── Layout-first image generation ──
 # When true, layout pick runs BEFORE image gen in the single-variant and
@@ -160,6 +170,10 @@ CACHE_DIR = PROJECT_ROOT / ".cache"
 # ── Caching & timeouts ──
 ENABLE_CACHE = os.getenv("ENABLE_CACHE", "true").lower() == "true"
 ENABLE_VLM = os.getenv("ENABLE_VLM", "true").lower() == "true"
+# Forces vLLM to constrain LLM output to a JSON Schema via xgrammar token
+# masking. Currently wired into the design stage only - see generation/schemas.py.
+# Set false to disable and fall back to the sanitizer-only parser.
+LLM_GUIDED_JSON_ENABLED = os.getenv("LLM_GUIDED_JSON_ENABLED", "true").lower() == "true"
 LLM_REQUEST_TIMEOUT = int(os.getenv("LLM_REQUEST_TIMEOUT", "300") or "300")
 COMFYUI_REQUEST_TIMEOUT = int(os.getenv("COMFYUI_REQUEST_TIMEOUT", "600") or "600")
 VLM_REQUEST_TIMEOUT = int(os.getenv("VLM_REQUEST_TIMEOUT", "300") or "300")

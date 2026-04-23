@@ -19,4 +19,6 @@ ui/rendered
 /models
 /runs
 /.claude
+/data/image_good_examples
+/data/kept_posters
 claude_commands.md

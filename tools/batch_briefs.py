@@ -112,6 +112,38 @@ def _load_brief(path: Path) -> dict:
     return data
 
 
+_STYLE_REGISTRY_CACHE: dict | None = None
+
+
+def _style_registry() -> dict:
+    """Lazy-load the style registry (name -> style dict) from ui/styles.json.
+
+    Used by fan-out so each expanded brief's design_context is rebuilt from
+    that brief's single style stack, not the original multi-style bundle.
+    """
+    global _STYLE_REGISTRY_CACHE
+    if _STYLE_REGISTRY_CACHE is not None:
+        return _STYLE_REGISTRY_CACHE
+    styles_path = _PROJECT_ROOT / "ui" / "styles.json"
+    if not styles_path.exists():
+        _STYLE_REGISTRY_CACHE = {}
+        return _STYLE_REGISTRY_CACHE
+    data = json.loads(styles_path.read_text(encoding="utf-8"))
+    _STYLE_REGISTRY_CACHE = {s["name"]: s for s in data.get("styles", [])}
+    return _STYLE_REGISTRY_CACHE
+
+
+def _load_and_expand_brief(path: Path) -> List[dict]:
+    """Load a brief file and apply per-style fan-out.
+
+    Returns a list of briefs. Length 1 for combine mode or single-stack
+    per_style; length N for per_style with 2+ stacks.
+    """
+    from generation.style_fanout import expand_brief_styles
+    data = _load_brief(path)
+    return expand_brief_styles(data, style_registry=_style_registry())
+
+
 def _run_one(brief_path: Path, output_dir: Path, num_variants: int) -> dict:
     """Run one brief through the pipeline. Returns a result record.
 
@@ -468,6 +500,37 @@ def _write_summary(run_dir: Path, results: List[dict],
     return summary_path
 
 
+def _materialise_expanded_briefs(paths: List[Path], scratch_dir: Path) -> List[Path]:
+    """Apply per-style fan-out to each path, writing expanded briefs to disk.
+
+    Paths whose brief has style.style_mode=per_style with 2+ stacks produce
+    N files under scratch_dir/. Paths that don't fan out are returned unchanged.
+    Returns the new flat path list ready for the existing batch runners.
+    """
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    out: List[Path] = []
+    for p in paths:
+        try:
+            expanded = _load_and_expand_brief(p)
+        except Exception as e:
+            print(f"[batch] skipping {p.name} — fan-out failed: "
+                  f"{type(e).__name__}: {e}", file=sys.stderr)
+            # Keep the original path; _run_one will raise the same error
+            # consistently when it loads.
+            out.append(p)
+            continue
+        # No fan-out: reuse the original path (avoids a redundant copy and
+        # keeps the filename in logs matching what the user supplied).
+        if len(expanded) == 1:
+            out.append(p)
+            continue
+        for sub in expanded:
+            sub_path = scratch_dir / f"{sub['poster_id']}.json"
+            sub_path.write_text(json.dumps(sub, indent=2), encoding="utf-8")
+            out.append(sub_path)
+    return out
+
+
 def _cli(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="Run multiple poster briefs through the pipeline concurrently."
@@ -501,6 +564,12 @@ def _cli(argv: Optional[List[str]] = None) -> int:
     run_dir = _setup_run_dir(run_dir)
     output_dir = args.output_dir or (run_dir / "posters")
     manifest_path = args.manifest or (run_dir / "manifest.jsonl")
+
+    # Per-style fan-out: a brief with style.style_mode=per_style expands into N
+    # in-memory briefs. Materialise the expanded set to a per-run scratch dir
+    # so the existing path-driven runners stay unchanged.
+    paths = _materialise_expanded_briefs(paths, run_dir / "expanded_briefs")
+    print(f"[batch] {len(paths)} brief(s) after per-style fan-out")
 
     runner = run_batch_phased if PIPELINE_PHASE_GATED else run_batch
     if PIPELINE_PHASE_GATED:

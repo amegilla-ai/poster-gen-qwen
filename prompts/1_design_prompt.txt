@@ -164,7 +164,7 @@ INSTRUCTIONS
       as a keyword list.
 
 3. style_tags
-   - Choose exactly 5 tags from the ALLOWED VOCABULARY below. No other tags.
+   - Choose between 4 and 8 tags from the ALLOWED VOCABULARY below. No other tags.
    - Tags are visual/image style only - no font, type, or text descriptors.
    - If user_poster_style was provided: its normalized movements MUST appear as tags
      (lowercased, spaces -> underscores, matched to the vocabulary). Fill the rest

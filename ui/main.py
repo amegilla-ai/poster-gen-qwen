@@ -33,10 +33,16 @@ app.mount("/posters", StaticFiles(directory=str(root_path / "posters")), name="p
 templates = Jinja2Templates(directory="templates")
 templates.env.filters["fromjson"] = json.loads
 
-from config import STYLES, SIZE_PRESETS, MODELS
+from config import STYLES, STYLE_CATEGORIES, STYLES_BY_CATEGORY, SIZE_PRESETS, MODELS
+
+# Name -> full style dict. Used by style_fanout.expand_brief_styles to rebuild
+# each expanded brief's design_context from that brief's single style stack,
+# so per-style variants actually get per-style creative direction.
+_STYLE_REGISTRY = {s["name"]: s for s in STYLES}
 
 JOBS: dict[str, dict] = {}
 BATCHES: dict[str, dict] = {}
+SUBMIT_TOKENS: dict[str, str] = {}  # idempotency: submit_token -> batch_id
 
 
 def _persist_batch(batch_id: str, run_dir) -> None:
@@ -212,17 +218,36 @@ def build_poster_json(data: dict) -> dict:
         width, height, orientation = preset["width"], preset["height"], preset["orientation"]
 
     selected_styles = data.get("styles", [])
-    style_obj = next((s for s in STYLES if s["name"] in selected_styles), None)
-    visual_desc = style_obj.get("visual_prompt", "") if style_obj else ""
-    typography_desc = style_obj.get("typography_prompt", "") if style_obj else ""
+    # Preserve the order the user ticked, not styles.json order, so the first
+    # selected style is the lead description.
+    _styles_by_name = {s["name"]: s for s in STYLES}
+    style_objs = [_styles_by_name[n] for n in selected_styles if n in _styles_by_name]
+    visual_parts = [f"{s['name']}: {s['visual_prompt']}"
+                    for s in style_objs if s.get("visual_prompt")]
+    typography_parts = [f"{s['name']}: {s['typography_prompt']}"
+                        for s in style_objs if s.get("typography_prompt")]
+    visual_desc = "\n".join(visual_parts)
+    typography_desc = "\n".join(typography_parts)
     text_styling = data.get("text_style", "").strip()
     custom_direction = data.get("custom_style_desc", "").strip()
+    style_mode = (data.get("style_mode") or "combine").lower()
+    if style_mode not in ("combine", "per_style"):
+        style_mode = "combine"
 
-    design_context = f"Base Style: {visual_desc}\n"
+    design_context = ""
+    if visual_desc:
+        # Label per-style blocks when >1 style is selected so the design LLM
+        # can see each movement's instructions as a distinct voice.
+        if len(style_objs) > 1:
+            design_context += "Base Styles (combine these):\n" + visual_desc + "\n"
+        else:
+            design_context += f"Base Style: {visual_desc}\n"
     if typography_desc or text_styling:
-        design_context += f"Typography Requirements: {typography_desc}"
+        design_context += "Typography Requirements:"
+        if typography_desc:
+            design_context += "\n" + typography_desc
         if text_styling:
-            design_context += f" {text_styling}"
+            design_context += f"\nUser note: {text_styling}"
         design_context += "\n"
     if custom_direction:
         design_context += f"Custom User Notes: {custom_direction}"
@@ -230,7 +255,7 @@ def build_poster_json(data: dict) -> dict:
     return {
         "poster_id": str(uuid.uuid4()),
         "canvas": {"width": width, "height": height, "orientation": orientation},
-        "style": {"poster_style": selected_styles, "design_context": design_context.strip()},
+        "style": {"poster_style": selected_styles, "style_mode": style_mode, "design_context": design_context.strip()},
         "background_description": data.get("description", ""),
         "elements": elements,
     }
@@ -277,41 +302,61 @@ async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: 
         "description": suggested.get("description", ""),
         "size_presets": SIZE_PRESETS,
         "styles_config": STYLES,
+        "style_categories": STYLE_CATEGORIES,
+        "styles_by_category": STYLES_BY_CATEGORY,
     })
 
 @app.post("/step/style", response_class=HTMLResponse)
 async def step_style(request: Request, description: str = Form("")):
-    return templates.TemplateResponse("step_style.html", {"request": request, "description": description, "styles_config": STYLES})
+    return templates.TemplateResponse("step_style.html", {
+        "request": request, "description": description,
+        "styles_config": STYLES,
+        "style_categories": STYLE_CATEGORIES,
+        "styles_by_category": STYLES_BY_CATEGORY,
+    })
 
 @app.post("/step/size", response_class=HTMLResponse)
-async def step_size(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form("")):
-    return templates.TemplateResponse("step_size.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "size_presets": SIZE_PRESETS})
+async def step_size(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine")):
+    return templates.TemplateResponse("step_size.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_presets": SIZE_PRESETS})
 
 @app.post("/step/text", response_class=HTMLResponse)
-async def step_text(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form("")):
-    return templates.TemplateResponse("step_text.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "size_name": size_name, "custom_width": custom_width, "custom_height": custom_height})
+async def step_text(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine"), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form("")):
+    return templates.TemplateResponse("step_text.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_name": size_name, "custom_width": custom_width, "custom_height": custom_height})
 
 @app.post("/step/review", response_class=HTMLResponse)
-async def step_review(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form(""), headline: str = Form(""), subheading: str = Form(""), body: str = Form(""), tagline: str = Form(""), text_style: str = Form("")):
-    data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
+async def step_review(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine"), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form(""), headline: str = Form(""), subheading: str = Form(""), body: str = Form(""), tagline: str = Form(""), text_style: str = Form("")):
+    data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, style_mode=style_mode, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
     poster_json = build_poster_json(data)
     return templates.TemplateResponse("step_review.html", {"request": request, **data, "poster_json": json.dumps(poster_json, indent=2), "poster_id": poster_json["poster_id"]})
 
 @app.post("/generate", response_class=HTMLResponse)
 async def generate(request: Request, background_tasks: BackgroundTasks,
                    description: str = Form(""), styles: list[str] = Form(default=[]),
-                   custom_style_desc: str = Form(""), size_name: str = Form("A3"),
+                   custom_style_desc: str = Form(""), style_mode: str = Form("combine"),
+                   size_name: str = Form("A3"),
                    custom_width: str = Form(""), custom_height: str = Form(""),
                    headline: str = Form(""), subheading: str = Form(""),
                    body: str = Form(""), tagline: str = Form(""),
                    text_style: str = Form(""), pipeline_type: str = Form("standard"),
                    num_variants: int = Form(1), refine_iterations: int = Form(1)):
-    data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
+    data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, style_mode=style_mode, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
     poster_json = build_poster_json(data)
-    poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
-    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants, refine_iterations)
+    # Per-style fan-out: 2+ style stacks get routed through the batch dashboard.
+    # Single-stack (or combine mode) stays on the single-poster path.
+    from generation.style_fanout import expand_brief_styles
+    expanded = expand_brief_styles(poster_json, style_registry=_STYLE_REGISTRY)
+
+    if len(expanded) > 1:
+        batch_id = _queue_fanout_as_batch(expanded, num_variants, background_tasks,
+                                          origin="wizard")
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=f"/batch/{batch_id}", status_code=303)
+
+    single = expanded[0]
+    poster_id = single["poster_id"]
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": single, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
+    background_tasks.add_task(run_pipeline, poster_id, single, pipeline_type, num_variants, refine_iterations)
     add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
     return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
@@ -323,10 +368,22 @@ async def regenerate(request: Request, background_tasks: BackgroundTasks,
                      num_variants: int = Form(1), refine_iterations: int = Form(1)):
     poster_json = json.loads(poster_json_str)
     poster_json["poster_id"] = str(uuid.uuid4())
-    poster_id = poster_json["poster_id"]
 
-    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": poster_json, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
-    background_tasks.add_task(run_pipeline, poster_id, poster_json, pipeline_type, num_variants, refine_iterations)
+    # Per-style fan-out: JSON may declare style.style_mode=per_style. Expand
+    # before queueing; 2+ resulting briefs go to the batch dashboard.
+    from generation.style_fanout import expand_brief_styles
+    expanded = expand_brief_styles(poster_json, style_registry=_STYLE_REGISTRY)
+
+    if len(expanded) > 1:
+        batch_id = _queue_fanout_as_batch(expanded, num_variants, background_tasks,
+                                          origin="upload_json")
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=f"/batch/{batch_id}", status_code=303)
+
+    single = expanded[0]
+    poster_id = single["poster_id"]
+    JOBS[poster_id] = {"status": "queued", "stage": None, "poster_json": single, "result": None, "num_variants": num_variants, "variants_done": [], "pipeline_type": pipeline_type, "started_at": datetime.now().isoformat()}
+    background_tasks.add_task(run_pipeline, poster_id, single, pipeline_type, num_variants, refine_iterations)
     add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
     return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
@@ -339,14 +396,16 @@ async def job_status(request: Request, poster_id: str):
         num_v = job.get("num_variants", 1)
         widgets = {}
         flagged = load_flagged_variants(poster_id)
+        kept = load_kept_variants(poster_id)
         if num_v > 1:
             for i in range(num_v):
                 widgets[i] = render_rating_widget(
-                    poster_id, i, current=ratings.get(i), flagged=(i in flagged))
+                    poster_id, i, current=ratings.get(i),
+                    flagged=(i in flagged), kept=(i in kept))
         else:
             widgets["single"] = render_rating_widget(
                 poster_id, "single", current=ratings.get("single"),
-                flagged=("single" in flagged))
+                flagged=("single" in flagged), kept=("single" in kept))
         return templates.TemplateResponse("results.html", {
             "request": request, "poster_id": poster_id,
             "result": job.get("result"), "num_variants": num_v,
@@ -379,26 +438,46 @@ async def download_variant(poster_id: str, variant: int):
     return {"error": "Variant not found"}
 
 
+def _serve_inlined_svg(svg_path: Path, download_name: str):
+    """Read the pre-built SVG next to its PNG, inline the background image
+    as base64 so the downloaded file is portable, return as download.
+
+    Writes the inlined SVG to a temp file so FastAPI's FileResponse handles
+    Content-Length + Range correctly. Returning big SVGs as an in-memory
+    Response breaks on some browsers: partial download stalls without
+    Content-Length, browsers save a truncated file and never finish.
+    """
+    import tempfile
+    from rendering.svg_writer import inline_background
+    if not svg_path.exists():
+        # Legacy fallback: regenerate from sidecar on the fly.
+        sidecar = svg_path.with_suffix(".json")
+        if not sidecar.exists():
+            return {"error": f"Neither SVG nor sidecar found: {svg_path.name}"}
+        from tools.render_svg import render_svg
+        render_svg(sidecar, True)
+        return FileResponse(path=svg_path, filename=download_name,
+                            media_type="image/svg+xml")
+    content = inline_background(svg_path)
+    # Write to /tmp/<download_name> so the Content-Disposition filename
+    # matches and FileResponse can stream with proper headers.
+    tmp_dir = Path(tempfile.gettempdir())
+    tmp_path = tmp_dir / download_name
+    tmp_path.write_text(content, encoding="utf-8")
+    return FileResponse(path=tmp_path, filename=download_name,
+                        media_type="image/svg+xml")
+
+
 @app.get("/svg/{poster_id}/{variant}")
 async def svg_variant(poster_id: str, variant: int):
-    sidecar = root_path / "posters" / f"{poster_id}_v{variant}.json"
-    if not sidecar.exists():
-        return {"error": f"Sidecar not found: {sidecar.name}"}
-    from tools.render_svg import render_svg
-    svg_path = await asyncio.to_thread(render_svg, sidecar, True)
-    return FileResponse(path=svg_path, filename=f"poster_{poster_id}_v{variant}.svg",
-                        media_type="image/svg+xml")
+    svg_path = root_path / "posters" / f"{poster_id}_v{variant}.svg"
+    return _serve_inlined_svg(svg_path, f"poster_{poster_id}_v{variant}.svg")
 
 
 @app.get("/svg/{poster_id}")
 async def svg_single(poster_id: str):
-    sidecar = root_path / "posters" / f"{poster_id}.json"
-    if not sidecar.exists():
-        return {"error": f"Sidecar not found: {sidecar.name}"}
-    from tools.render_svg import render_svg
-    svg_path = await asyncio.to_thread(render_svg, sidecar, True)
-    return FileResponse(path=svg_path, filename=f"poster_{poster_id}.svg",
-                        media_type="image/svg+xml")
+    svg_path = root_path / "posters" / f"{poster_id}.svg"
+    return _serve_inlined_svg(svg_path, f"poster_{poster_id}.svg")
 
 
 RATINGS = ("preferred", "loved", "rejected")
@@ -604,6 +683,52 @@ def _read_flagged() -> list:
     return out
 
 
+# ── Kept posters: a protected archive preserving everything needed to
+#    reference or regenerate a specific variant. Flush never touches these.
+
+def _kept_dir() -> Path:
+    return root_path / "data" / "kept_posters"
+
+
+def _kept_index_path() -> Path:
+    return _kept_dir() / "index.jsonl"
+
+
+def _read_kept() -> list:
+    path = _kept_index_path()
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def _rewrite_kept(entries: list) -> None:
+    path = _kept_index_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for d in entries:
+            f.write(json.dumps(d) + "\n")
+
+
+def load_kept_variants(poster_id: str) -> set:
+    """Return set of variant keys currently kept for this poster_id."""
+    out: set = set()
+    for d in _read_kept():
+        if d.get("poster_id") != poster_id:
+            continue
+        v = d.get("variant")
+        out.add("single" if v is None else v)
+    return out
+
+
 def load_poster_ratings(poster_id: str) -> dict:
     """Return {variant_key: rating} for the given poster. variant_key is the
     integer variant index, or the string 'single' for non-batch runs. Uses
@@ -631,10 +756,11 @@ def load_poster_ratings(poster_id: str) -> dict:
     return out
 
 
-def render_rating_widget(poster_id: str, variant_key, current: str = None, flagged: bool = False) -> str:
-    """Render the rating-buttons + flag toggle + status-line HTML used by both
-    the initial page render and the POST response. `variant_key` is an int or
-    'single'."""
+def render_rating_widget(poster_id: str, variant_key, current: str = None,
+                         flagged: bool = False, kept: bool = False) -> str:
+    """Render the rating-buttons + flag + keep toggles + status-line HTML used
+    by both the initial page render and the POST response. `variant_key` is an
+    int or 'single'."""
     container_id = f"rate-wrap-{variant_key}"
     btns = []
     for r in ("loved", "preferred", "rejected"):
@@ -670,6 +796,22 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None, flagg
         f'hx-trigger="click consume">'
         f'{flag_label}</button>'
     )
+    # Keep toggle: copies sidecar + bg to data/kept_posters/ and protects the
+    # variant from the gallery flush. Binary - no note, no rating impact.
+    keep_bg = "#1a6fd4" if kept else "transparent"
+    keep_fg = "#fff" if kept else "inherit"
+    keep_border = f"1.5px solid {keep_bg if kept else 'var(--rule)'}"
+    keep_label = "📌 kept (protected from flush)" if kept else "📌 keep (protect from flush)"
+    keep_btn = (
+        f'<button type="button" class="btn" '
+        f'style="width:100%; font-size:0.66rem; padding:0.3rem 0.2rem; margin-top:0.3rem; '
+        f'background:{keep_bg}; color:{keep_fg}; border:{keep_border}; '
+        f'white-space:nowrap; text-align:center; overflow:hidden;" '
+        f'hx-post="/keep/{poster_id}/{variant_key}" '
+        f'hx-target="#{container_id}" hx-swap="outerHTML" '
+        f'hx-trigger="click consume">'
+        f'{keep_label}</button>'
+    )
     status = ""
     if current:
         status = (f'<div style="font-size:0.65rem; color:var(--muted); margin-top:0.3rem;">'
@@ -678,7 +820,7 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None, flagg
     return (
         f'<div id="{container_id}">'
         f'<div style="display:flex; gap:0.3rem; align-items:center; margin-top:0.2rem;">'
-        f'{"".join(btns)}</div>{flag_btn}{status}</div>'
+        f'{"".join(btns)}</div>{flag_btn}{keep_btn}{status}</div>'
     )
 
 
@@ -714,7 +856,9 @@ async def rate_variant(poster_id: str, variant: str, rating: str):
     _log_poster_rating(poster_id, variant_val, template_id, rating)
 
     flagged = variant_key in load_flagged_variants(poster_id)
-    return HTMLResponse(render_rating_widget(poster_id, variant_key, current=rating, flagged=flagged))
+    kept = variant_key in load_kept_variants(poster_id)
+    return HTMLResponse(render_rating_widget(
+        poster_id, variant_key, current=rating, flagged=flagged, kept=kept))
 
 
 @app.post("/flag-good-image/{poster_id}/{variant}")
@@ -761,8 +905,9 @@ async def flag_good_image(poster_id: str, variant: str):
                              and e.get("variant") == variant_val)]
         _rewrite_flagged(remaining)
         add_log(f"Gallery: unflagged good-image {poster_id} v{variant}")
+        kept = variant_key in load_kept_variants(poster_id)
         return HTMLResponse(render_rating_widget(
-            poster_id, variant_key, current=current_rating, flagged=False))
+            poster_id, variant_key, current=current_rating, flagged=False, kept=kept))
 
     # Toggle on - gather payload
     sidecar_data = {}
@@ -804,8 +949,106 @@ async def flag_good_image(poster_id: str, variant: str):
     entries.append(record)
     _rewrite_flagged(entries)
     add_log(f"Gallery: flagged good-image {poster_id} v{variant}")
+    kept = variant_key in load_kept_variants(poster_id)
     return HTMLResponse(render_rating_widget(
-        poster_id, variant_key, current=current_rating, flagged=True))
+        poster_id, variant_key, current=current_rating, flagged=True, kept=kept))
+
+
+@app.post("/keep/{poster_id}/{variant}")
+async def keep_variant(poster_id: str, variant: str):
+    """Toggle the 'keep' flag for a poster variant. Keeping copies the sidecar
+    and background PNG into data/kept_posters/ and writes an index.jsonl record
+    containing the full brief + design LLM output (read from the run log) so
+    the poster can be regenerated or referenced after the regular posters/
+    folder is flushed. Re-clicking unkeeps and removes the copies."""
+    if variant == "single":
+        sidecar = root_path / "posters" / f"{poster_id}.json"
+        bg_src = root_path / "posters" / f"{poster_id}_bg.png"
+        variant_val = None
+        variant_key = "single"
+    else:
+        try:
+            variant_val = int(variant)
+        except ValueError:
+            return HTMLResponse("Invalid variant", status_code=400)
+        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
+        bg_src = root_path / "posters" / f"{poster_id}_v{variant_val}_bg.png"
+        variant_key = variant_val
+
+    ratings = load_poster_ratings(poster_id)
+    current_rating = ratings.get(variant_key)
+    flagged = variant_key in load_flagged_variants(poster_id)
+
+    entries = _read_kept()
+    already = [e for e in entries
+               if e.get("poster_id") == poster_id and e.get("variant") == variant_val]
+
+    kept_dir = _kept_dir()
+
+    if already:
+        # Toggle off - remove copies from kept_posters/
+        for e in already:
+            for key in ("sidecar_path", "bg_path"):
+                rel = e.get(key)
+                if rel:
+                    p = root_path / rel
+                    if p.exists():
+                        try:
+                            p.unlink()
+                        except OSError:
+                            pass
+        remaining = [e for e in entries
+                     if not (e.get("poster_id") == poster_id and e.get("variant") == variant_val)]
+        _rewrite_kept(remaining)
+        add_log(f"Gallery: unkept {poster_id} v{variant}")
+        return HTMLResponse(render_rating_widget(
+            poster_id, variant_key, current=current_rating,
+            flagged=flagged, kept=False))
+
+    # Toggle on - copy files + build record
+    kept_dir.mkdir(parents=True, exist_ok=True)
+    suffix = f"_v{variant_val}" if variant_val is not None else ""
+    sidecar_dst = kept_dir / f"{poster_id}{suffix}.json"
+    bg_dst = kept_dir / f"{poster_id}{suffix}_bg.png"
+    try:
+        if sidecar.exists():
+            shutil.copy2(sidecar, sidecar_dst)
+        if bg_src.exists():
+            shutil.copy2(bg_src, bg_dst)
+    except OSError as e:
+        add_log(f"Gallery: keep copy failed {poster_id} v{variant}: {e}")
+
+    # Pull brief + design from the run log so the kept record is self-sufficient.
+    sidecar_data = {}
+    if sidecar.exists():
+        try:
+            sidecar_data = json.loads(sidecar.read_text())
+        except json.JSONDecodeError:
+            sidecar_data = {}
+    log_path = _find_log_file(poster_id)
+    log_inputs = {}
+    if log_path is not None:
+        log_inputs = _extract_image_inputs_from_log(log_path, variant_val)
+
+    record = {
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "poster_id": poster_id,
+        "variant": variant_val,
+        "sidecar_path": str(sidecar_dst.relative_to(root_path)) if sidecar_dst.exists() else None,
+        "bg_path": str(bg_dst.relative_to(root_path)) if bg_dst.exists() else None,
+        "canvas": sidecar_data.get("canvas", {}),
+        "template_id": sidecar_data.get("template_id"),
+        "brief": log_inputs.get("brief"),
+        "design": log_inputs.get("design"),
+        "final_flux_prompt": log_inputs.get("final_flux_prompt"),
+        "log_path": str(log_path.relative_to(root_path)) if log_path else None,
+    }
+    entries.append(record)
+    _rewrite_kept(entries)
+    add_log(f"Gallery: kept {poster_id} v{variant}")
+    return HTMLResponse(render_rating_widget(
+        poster_id, variant_key, current=current_rating,
+        flagged=flagged, kept=True))
 
 
 # Pipeline options — UI currently only exposes "standard" (visual-pick multi-variant with
@@ -878,18 +1121,64 @@ async def run_pipeline(poster_id: str, poster_json: dict, pipeline_type: str, nu
         add_log(f"ERROR Job {poster_id[:8]} failed — {e}")
 
 
+def _queue_fanout_as_batch(expanded_briefs: list[dict], num_variants: int,
+                           background_tasks, origin: str) -> str:
+    """Route an expanded per-style brief set through the batch dashboard.
+
+    Wizard and upload-JSON paths call this when style fan-out produced 2+ briefs.
+    Reuses run_batch_phase_gated so the dashboard, persistence, and summary
+    writing all work identically to a CLI-uploaded batch.
+    """
+    parsed = [{"filename": f"{b['poster_id']}.json", "poster_json": b}
+              for b in expanded_briefs]
+    batch_id = uuid.uuid4().hex[:12]
+    BATCHES[batch_id] = {
+        "id": batch_id,
+        "status": "queued",
+        "started_at": datetime.now().isoformat(),
+        "num_variants": num_variants,
+        "num_briefs": len(parsed),
+        "briefs": [
+            {"filename": b["filename"], "poster_id": b["poster_json"]["poster_id"],
+             "status": "pending", "stage": None, "result": None, "error": None}
+            for b in parsed
+        ],
+        "parse_errors": [],
+        "run_dir": None,
+        "phase": None,
+        "phase_started_at": None,
+        "origin": origin,  # "wizard" | "upload_json" — trace where the batch came from
+    }
+    background_tasks.add_task(run_batch_phase_gated, batch_id, parsed, num_variants)
+    add_log(f"Batch {batch_id} queued from {origin} fan-out "
+            f"({len(parsed)} styles x {num_variants} variants)")
+    return batch_id
+
+
 # ── Batch upload (phase-gated runner) ──
 
 @app.get("/upload-batch-json", response_class=HTMLResponse)
 async def upload_batch_page(request: Request):
-    return templates.TemplateResponse("upload_batch.html", {"request": request})
+    return templates.TemplateResponse("upload_batch.html", {
+        "request": request,
+        "submit_token": uuid.uuid4().hex,
+    })
 
 
 @app.post("/upload-batch-json", response_class=HTMLResponse)
 async def upload_batch_submit(request: Request, background_tasks: BackgroundTasks,
                               briefs: list[UploadFile] = File(...),
-                              num_variants: int = Form(2)):
+                              num_variants: int = Form(2),
+                              submit_token: str = Form("")):
     """Accept N JSON files, validate them, queue a phase-gated batch run."""
+    from fastapi.responses import RedirectResponse
+    # Idempotency: if this form's token already produced a batch, redirect to
+    # it instead of queueing a duplicate. Guards browser refresh replay.
+    if submit_token and submit_token in SUBMIT_TOKENS:
+        existing_batch_id = SUBMIT_TOKENS[submit_token]
+        return RedirectResponse(url=f"/batch/{existing_batch_id}", status_code=303)
+
+    from generation.style_fanout import expand_brief_styles
     parsed: list[dict] = []
     errors: list[str] = []
     for f in briefs:
@@ -902,14 +1191,25 @@ async def upload_batch_submit(request: Request, background_tasks: BackgroundTask
             for key in ("canvas", "style", "elements"):
                 if key not in data:
                     raise ValueError(f"missing required key: {key}")
-            parsed.append({"filename": f.filename, "poster_json": data})
+            # Per-style fan-out: expand before queueing. One uploaded file may
+            # produce N briefs if its style.style_mode=per_style.
+            for sub in expand_brief_styles(data, style_registry=_STYLE_REGISTRY):
+                # Label expanded children with the original filename + style slug
+                # so the dashboard still traces back to the source file.
+                sub_filename = f.filename
+                if sub["poster_id"] != data["poster_id"]:
+                    stem = Path(f.filename).stem
+                    suffix = sub["poster_id"].rsplit("__", 1)[-1]
+                    sub_filename = f"{stem}__{suffix}.json"
+                parsed.append({"filename": sub_filename, "poster_json": sub})
         except Exception as e:
             errors.append(f"{f.filename}: {type(e).__name__}: {e}")
 
     if not parsed:
         return templates.TemplateResponse("upload_batch.html", {
             "request": request, "errors": errors,
-            "error_summary": "No valid briefs — fix and resubmit.",
+            "error_summary": "No valid briefs - fix and resubmit.",
+            "submit_token": submit_token or uuid.uuid4().hex,
         })
 
     batch_id = uuid.uuid4().hex[:12]
@@ -930,11 +1230,12 @@ async def upload_batch_submit(request: Request, background_tasks: BackgroundTask
         "phase": None,
         "phase_started_at": None,
     }
+    if submit_token:
+        SUBMIT_TOKENS[submit_token] = batch_id
     background_tasks.add_task(run_batch_phase_gated, batch_id, parsed, num_variants)
     add_log(f"Batch {batch_id} queued ({len(parsed)} briefs x {num_variants} variants)")
     # Redirect so the dashboard URL is bookmarkable and browser refresh doesn't
     # resubmit the form.
-    from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/batch/{batch_id}", status_code=303)
 
 
@@ -949,6 +1250,7 @@ def _attach_batch_rating_widgets(batch: dict) -> None:
             continue
         ratings = load_poster_ratings(b["poster_id"])
         flagged = load_flagged_variants(b["poster_id"])
+        kept = load_kept_variants(b["poster_id"])
         widgets = {}
         for vidx in result.keys():
             # ratings keys are ints from load_poster_ratings
@@ -958,7 +1260,7 @@ def _attach_batch_rating_widgets(batch: dict) -> None:
                 key_int = vidx
             widgets[vidx] = render_rating_widget(
                 b["poster_id"], key_int, current=ratings.get(key_int),
-                flagged=(key_int in flagged))
+                flagged=(key_int in flagged), kept=(key_int in kept))
         b["rating_widgets"] = widgets
 
 
@@ -1010,10 +1312,26 @@ async def gallery(request: Request):
         else:
             pid, vidx = name, 0
         mtime = png.stat().st_mtime
+        sidecar_path = posters_dir / f"{name}.json"
+        has_sidecar = sidecar_path.exists()
+        # Peek at template_id to distinguish template-driven variants (carry a
+        # template filename) from LLM-wildcard variants (template_id is None).
+        # template_rating says why a template won: loved/preferred/unrated.
+        template_id = None
+        template_rating = None
+        if has_sidecar:
+            try:
+                side = json.loads(sidecar_path.read_text())
+                template_id = side.get("template_id")
+                template_rating = side.get("template_rating")
+            except (json.JSONDecodeError, OSError):
+                pass
         groups.setdefault(pid, []).append({
             "variant": vidx,
             "filename": png.name,
-            "has_sidecar": (posters_dir / f"{name}.json").exists(),
+            "has_sidecar": has_sidecar,
+            "template_id": template_id,
+            "template_rating": template_rating,
             "mtime": mtime,
         })
     # Sort variants inside each group, and groups by most recent variant mtime
@@ -1040,10 +1358,11 @@ async def gallery(request: Request):
     for p in posters:
         ratings = load_poster_ratings(p["poster_id"])
         flagged = load_flagged_variants(p["poster_id"])
+        kept = load_kept_variants(p["poster_id"])
         for v in p["variants"]:
             v["rating_widget"] = render_rating_widget(
                 p["poster_id"], v["variant"], current=ratings.get(v["variant"]),
-                flagged=(v["variant"] in flagged))
+                flagged=(v["variant"] in flagged), kept=(v["variant"] in kept))
 
     return templates.TemplateResponse("gallery.html", {
         "request": request, "posters": posters,
@@ -1058,7 +1377,8 @@ async def gallery_delete_variant(request: Request, poster_id: str = Form(...), v
     removed = []
     for name in (f"{poster_id}_v{variant}.png",
                  f"{poster_id}_v{variant}_bg.png",
-                 f"{poster_id}_v{variant}.json"):
+                 f"{poster_id}_v{variant}.json",
+                 f"{poster_id}_v{variant}.svg"):
         p = posters_dir / name
         if p.exists():
             p.unlink()
@@ -1075,14 +1395,248 @@ async def gallery_delete_poster(request: Request, poster_id: str = Form(...)):
     for p in posters_dir.glob(f"{poster_id}_v*"):
         p.unlink()
         removed.append(p.name)
-    # Also handle the no-variant case (just <poster_id>.png / .json)
-    for name in (f"{poster_id}.png", f"{poster_id}_bg.png", f"{poster_id}.json"):
+    # Also handle the no-variant case (just <poster_id>.png / .json / .svg)
+    for name in (f"{poster_id}.png", f"{poster_id}_bg.png", f"{poster_id}.json",
+                 f"{poster_id}.svg"):
         p = posters_dir / name
         if p.exists():
             p.unlink()
             removed.append(name)
     add_log(f"Gallery: deleted poster {poster_id} ({len(removed)} files)")
     return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/gallery"})
+
+
+def _plan_flush(keep_days: int = 2) -> dict:
+    """Build a plan for /gallery flush without deleting anything.
+
+    Returns {
+      delete: list[Path],   # paths that would be removed
+      keep:   dict,         # reason -> count (flagged / rated / fresh)
+      bytes:  int,          # total bytes that would be freed
+    }
+    Preserves:
+      - anything in data/kept_posters/index.jsonl (explicit keep)
+      - anything in data/image_good_examples/index.jsonl (flagged good image)
+      - anything referenced in data/template_ratings.jsonl is a TEMPLATE id,
+        not a poster_id, so doesn't affect poster files
+      - anything in logs/poster_ratings.jsonl as `loved` or `preferred`
+      - anything modified in the last `keep_days` days
+    """
+    import time
+    cutoff = time.time() - keep_days * 86400
+
+    # Gather (poster_id, variant) pairs that must survive regardless of age.
+    # Protection is PER-VARIANT: flagging v1 does not protect v0/v2/v3.
+    # Variant is int for multi-variant posters or None for single-variant.
+    kept_pairs: set = set()
+    kept_path = root_path / "data" / "kept_posters" / "index.jsonl"
+    if kept_path.exists():
+        for line in kept_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                pid = rec.get("poster_id")
+                if pid:
+                    kept_pairs.add((pid, rec.get("variant")))
+            except json.JSONDecodeError:
+                continue
+
+    flagged_pairs: set = set()
+    flagged_path = root_path / "data" / "image_good_examples" / "index.jsonl"
+    if flagged_path.exists():
+        for line in flagged_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                pid = rec.get("poster_id")
+                if pid:
+                    flagged_pairs.add((pid, rec.get("variant")))
+            except json.JSONDecodeError:
+                continue
+
+    rated_pairs: set = set()
+    ratings_path = root_path / "logs" / "poster_ratings.jsonl"
+    if ratings_path.exists():
+        for line in ratings_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                if rec.get("rating") in ("loved", "preferred"):
+                    pid = rec.get("poster_id")
+                    if pid:
+                        rated_pairs.add((pid, rec.get("variant")))
+            except json.JSONDecodeError:
+                continue
+
+    delete: list = []
+    total_bytes = 0
+    kept = {"kept": 0, "flagged": 0, "rated": 0, "fresh": 0}
+
+    # Posters dir: delete old files whose (poster_id, variant) pair isn't protected.
+    posters_dir = root_path / "posters"
+    if posters_dir.exists():
+        import re as _re
+        for p in posters_dir.iterdir():
+            if not p.is_file():
+                continue
+            # Parse <poster_id>_v<n>.ext, <poster_id>_v<n>_bg.ext, or
+            # <poster_id>.ext (single-variant). Variant is int or None.
+            stem = p.stem
+            m = _re.match(r"^(?P<pid>.+?)_v(?P<v>\d+)(?:_bg)?$", stem)
+            if m:
+                pid = m.group("pid")
+                vnum = int(m.group("v"))
+            else:
+                # Single-variant: strip trailing _bg if present.
+                pid = stem[:-3] if stem.endswith("_bg") else stem
+                vnum = None
+
+            pair = (pid, vnum)
+            if pair in kept_pairs:
+                kept["kept"] += 1
+                continue
+            if pair in flagged_pairs:
+                kept["flagged"] += 1
+                continue
+            if pair in rated_pairs:
+                kept["rated"] += 1
+                continue
+            if p.stat().st_mtime >= cutoff:
+                kept["fresh"] += 1
+                continue
+            delete.append(p)
+            total_bytes += p.stat().st_size
+
+    # Rendered text-layer intermediates: no survival criteria other than fresh.
+    rendered_dir = root_path / "ui" / "rendered"
+    if rendered_dir.exists():
+        for p in rendered_dir.iterdir():
+            if not p.is_file():
+                continue
+            if p.stat().st_mtime >= cutoff:
+                kept["fresh"] += 1
+                continue
+            delete.append(p)
+            total_bytes += p.stat().st_size
+
+    # Per-run log dirs: same cutoff.
+    runs_dir = root_path / "runs"
+    if runs_dir.exists():
+        for run in runs_dir.iterdir():
+            if not run.is_dir():
+                continue
+            if run.stat().st_mtime >= cutoff:
+                kept["fresh"] += 1
+                continue
+            # Walk this run dir - delete all files inside
+            for p in run.rglob("*"):
+                if p.is_file():
+                    delete.append(p)
+                    total_bytes += p.stat().st_size
+
+    # Top-level logs/ (legacy + wizard single-poster runs)
+    legacy_logs = root_path / "logs"
+    if legacy_logs.exists():
+        for p in legacy_logs.iterdir():
+            if not p.is_file():
+                continue
+            # Preserve the aggregated jsonl files (template_ratings, poster_ratings, etc)
+            if p.suffix == ".jsonl":
+                continue
+            if p.stat().st_mtime >= cutoff:
+                kept["fresh"] += 1
+                continue
+            delete.append(p)
+            total_bytes += p.stat().st_size
+
+    return {"delete": delete, "keep": kept, "bytes": total_bytes,
+            "keep_days": keep_days,
+            "protected_kept_pairs": len(kept_pairs),
+            "protected_flagged_pairs": len(flagged_pairs),
+            "protected_rated_pairs": len(rated_pairs)}
+
+
+@app.post("/gallery/flush/preview", response_class=HTMLResponse)
+async def gallery_flush_preview(request: Request, keep_days: int = Form(2)):
+    """Dry-run: show what the flush would delete. No files removed."""
+    plan = _plan_flush(keep_days=keep_days)
+    mb = plan["bytes"] / (1024 * 1024)
+    html = (
+        f'<div style="padding:0.75rem; background:#fff8eb; border:1.5px solid var(--accent); '
+        f'border-radius:4px; font-size:0.7rem; line-height:1.6;">'
+        f'<b>Flush preview (keeping last {keep_days} day(s))</b><br>'
+        f'Would delete <b>{len(plan["delete"])}</b> files '
+        f'(<b>{mb:.1f} MB</b>).<br>'
+        f'Preserved: <b>{plan["keep"]["kept"]}</b> kept, '
+        f'<b>{plan["keep"]["flagged"]}</b> flagged as good image, '
+        f'<b>{plan["keep"]["rated"]}</b> rated loved/preferred, '
+        f'<b>{plan["keep"]["fresh"]}</b> fresh (within cutoff).<br>'
+        f'Protected variants: {plan["protected_kept_pairs"]} kept, '
+        f'{plan["protected_flagged_pairs"]} flagged, '
+        f'{plan["protected_rated_pairs"]} rated.<br><br>'
+        f'<button class="btn" style="background:var(--error,#c0392b); color:white; '
+        f'border-color:var(--error,#c0392b); font-size:0.65rem;" '
+        f'hx-post="/gallery/flush" hx-vals=\'{{"keep_days": {keep_days}}}\' '
+        f'hx-confirm="Permanently delete {len(plan["delete"])} files ({mb:.1f} MB)?" '
+        f'hx-target="#flush-panel" hx-swap="innerHTML">Confirm delete</button> '
+        f'<button class="btn ghost" style="font-size:0.65rem;" '
+        f'hx-get="/gallery/flush/clear" hx-target="#flush-panel" hx-swap="innerHTML">Cancel</button>'
+        f'</div>'
+    )
+    return HTMLResponse(html)
+
+
+@app.post("/gallery/flush", response_class=HTMLResponse)
+async def gallery_flush(request: Request, keep_days: int = Form(2)):
+    """Actually delete. Returns a summary fragment."""
+    plan = _plan_flush(keep_days=keep_days)
+    deleted = 0
+    failed = 0
+    for p in plan["delete"]:
+        try:
+            p.unlink()
+            deleted += 1
+        except OSError:
+            failed += 1
+    # Sweep empty run subdirs (logs/ and the run itself).
+    runs_dir = root_path / "runs"
+    if runs_dir.exists():
+        for run in list(runs_dir.iterdir()):
+            if not run.is_dir():
+                continue
+            try:
+                # Remove nested empty dirs first
+                for sub in sorted(run.rglob("*"), reverse=True):
+                    if sub.is_dir() and not any(sub.iterdir()):
+                        sub.rmdir()
+                if not any(run.iterdir()):
+                    run.rmdir()
+            except OSError:
+                pass
+
+    mb = plan["bytes"] / (1024 * 1024)
+    add_log(f"Gallery flush: deleted {deleted} files ({mb:.1f} MB), "
+            f"{failed} failed, kept {keep_days} days + flagged/rated")
+    html = (
+        f'<div style="padding:0.75rem; background:#e8f5e9; border:1.5px solid #2e7d32; '
+        f'border-radius:4px; font-size:0.7rem;">'
+        f'Flushed <b>{deleted}</b> files (<b>{mb:.1f} MB</b>). '
+        f'{f"<b>{failed}</b> failed." if failed else ""} '
+        f'<a href="/gallery" style="margin-left:0.5rem;">Refresh gallery</a>'
+        f'</div>'
+    )
+    return HTMLResponse(html)
+
+
+@app.get("/gallery/flush/clear", response_class=HTMLResponse)
+async def gallery_flush_clear(request: Request):
+    return HTMLResponse("")
 
 
 @app.get("/batch/{batch_id}/summary")
@@ -1119,10 +1673,16 @@ async def batch_status_fragment(request: Request, batch_id: str):
     return response
 
 
-async def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants: int):
+def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants: int):
     """Background task: drive all briefs through the three phases.
     Reuses Pipeline.phase_* methods directly to avoid shelling out.
-    Updates BATCHES[batch_id] as progress advances."""
+    Updates BATCHES[batch_id] as progress advances.
+
+    Declared sync so FastAPI's BackgroundTasks runs it in a threadpool rather
+    than awaiting it on the main event loop. The phase_* methods block on
+    HTTP/disk/CPU, so running them as async would freeze every other request
+    for the duration of the batch.
+    """
     from generation.pipeline import Pipeline
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -1189,12 +1749,18 @@ async def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants:
             _set_brief_status(p["poster_id"], status="layout_done", stage="image_pending")
 
         def _run_p1(p):
+            # Swallow the failure locally so one bad brief doesn't abort the
+            # phase. The brief is already marked failed and will be skipped
+            # by phase 2's `if not p.get("designs")` gate.
             try:
                 _phase1(p)
             except Exception as e:
+                import traceback
                 _set_brief_status(p["poster_id"], status="failed",
                                   error=f"phase1: {type(e).__name__}: {e}")
-                raise
+                add_log(f"Batch {batch_id} phase1 FAIL {p['poster_id']}: {type(e).__name__}: {e}")
+                print(f"[batch {batch_id}] phase1 FAIL {p['poster_id']}", file=sys.stderr)
+                print(traceback.format_exc(), file=sys.stderr)
 
         with ThreadPoolExecutor(max_workers=max(1, len(pipes))) as pool:
             list(pool.map(lambda p: (_run_p1(p) if p.get("pipeline") else None), pipes))
@@ -1215,8 +1781,12 @@ async def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants:
                 p["bgs"] = bgs
                 _set_brief_status(p["poster_id"], status="image_done", stage="finish_pending")
             except Exception as e:
+                import traceback
                 _set_brief_status(p["poster_id"], status="failed",
                                   error=f"phase2: {type(e).__name__}: {e}")
+                add_log(f"Batch {batch_id} phase2 FAIL {p['poster_id']}: {type(e).__name__}: {e}")
+                print(f"[batch {batch_id}] phase2 FAIL {p['poster_id']}", file=sys.stderr)
+                print(traceback.format_exc(), file=sys.stderr)
 
         # Phase 3: VLM + typography + render + compose, concurrent across all variants.
         batch["phase"] = "finish"
@@ -1231,8 +1801,12 @@ async def run_batch_phase_gated(batch_id: str, parsed: list[dict], num_variants:
                 _set_brief_status(p["poster_id"], status="complete", stage="done",
                                   result={k: str(v) for k, v in res.items()})
             except Exception as e:
+                import traceback
                 _set_brief_status(p["poster_id"], status="failed",
                                   error=f"phase3: {type(e).__name__}: {e}")
+                add_log(f"Batch {batch_id} phase3 FAIL {p['poster_id']}: {type(e).__name__}: {e}")
+                print(f"[batch {batch_id}] phase3 FAIL {p['poster_id']}", file=sys.stderr)
+                print(traceback.format_exc(), file=sys.stderr)
 
         ready = [p for p in pipes if p.get("bgs")]
         with ThreadPoolExecutor(max_workers=max(1, len(ready))) as pool:
