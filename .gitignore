@@ -19,3 +19,4 @@ ui/rendered
 /models
 /runs
 /.claude
+claude_commands.md

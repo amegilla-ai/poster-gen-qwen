@@ -354,21 +354,33 @@ def _parse_stage_timings(log_dir: Path, poster_id: str) -> dict:
         return out
     # Match common patterns in the summary log like:
     #   Design: done in 38.3s
-    #   Layout: done in 2.1s
+    #   Visual-pick: done in 2.1s — 4 layouts
+    #   Layout: done in 0.0s
     #   Image gen: done in 26.1s
     #   VLM: done in 4.5s
     #   Typography: done in 3.2s
     #   Render: done in 0.8s
-    pat = re.compile(r"\b(Design|Layout|Image gen|VLM|Typography|Render(?:ing)?)"
-                     r"[^0-9]*done in ([0-9]+(?:\.[0-9]+)?)s",
-                     re.IGNORECASE)
+    #   Compose: done in 2.5s
+    #   Save: done in 0.3s
+    pat = re.compile(
+        r"\b(Design|Visual-pick|Layout|Image gen|VLM|Typography|Render(?:ing)?|Compose|Save)"
+        r"[^0-9]*done in ([0-9]+(?:\.[0-9]+)?)s",
+        re.IGNORECASE,
+    )
     for m in pat.finditer(text):
-        stage = m.group(1).title()
-        # Normalize 'Rendering' -> 'Render' for cleaner rollup
-        if stage.lower().startswith("render"):
+        stage = m.group(1)
+        low = stage.lower()
+        # Normalize names for cleaner rollup
+        if low.startswith("render"):
             stage = "Render"
-        elif stage.lower() == "image gen":
+        elif low == "image gen":
             stage = "ImageGen"
+        elif low == "visual-pick":
+            stage = "VisualPick"
+        elif low == "vlm":
+            stage = "VLM"
+        else:
+            stage = stage.title()
         out.setdefault(stage, []).append(float(m.group(2)))
     return out
 

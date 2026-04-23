@@ -1,5 +1,23 @@
 # Commands
 
+## Fix fontconfig "looped directory detected" false positive [2026-04-21]
+
+```bash
+sudo rm -rf /var/cache/fontconfig/* ~/.cache/fontconfig/*
+```
+
+```bash
+sudo fc-cache -frv
+```
+
+```bash
+fc-cache -frv
+```
+
+```bash
+fc-list | wc -l
+```
+
 ## New LLM containers - Qwen3.6 AWQ + Gemma4 [2026-04-19]
 
 Both bind to port 8005 (drop-in replacement for Qwen3.5-A3B-FP8). Only run one at a time.

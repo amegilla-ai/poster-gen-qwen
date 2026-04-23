@@ -2,12 +2,12 @@
 
 A FastAPI + HTMX app that generates designed posters on an NVIDIA DGX Spark (Grace-Blackwell GB10). The pipeline combines a single vLLM server for LLM + VLM work with a patched ComfyUI container for image generation. Posters are composed end-to-end from a brief: background image, layout-aware text placement, typography, and render.
 
-## Quick status (2026-04-18)
+## Quick status (2026-04-22)
 
 - Runs on DGX Spark GB10 with 128 GB unified memory. Production baseline.
-- **Image gen**: FLUX.2 Klein 4B (NVFP4) via the patched `comfyui-spark` container. ~19 s per image at 1080x1350 in isolation.
-- **LLM + VLM**: Qwen3.5-35B-A3B-FP8 served by vLLM on port 8005. Handles design, layout ranking, VLM background analysis, and typography.
-- **Layout**: template retrieval + multimodal VLM ranking (visual-pick). LoRA-based layout generation is retired, pending MoE fine-tuning that we have not yet got to work.
+- **Image gen**: FLUX.2 Klein 9B (NVFP4) via the patched `comfyui-spark` container, regional workflow with text-zone mask. 4B NVFP4 and BF16 variants are also wired - pipeline picks the workflow from `COMFY_FLUX_SIZE` / `COMFY_USE_NVFP4` / `COMFY_WORKFLOW_REGIONAL` env flags.
+- **LLM + VLM**: Gemma-4-26B-A4B-it NVFP4 served by vLLM on port 8005. Handles design, layout ranking, VLM background analysis, and typography. Qwen3.5-35B-A3B-FP8 and Qwen3.6-35B-A3B-FP8 compose files are also wired as admin-UI A/B options.
+- **Layout**: template retrieval + multimodal VLM ranking (visual-pick). LoRA-based layout generation is **paused** (`LORA_*_ENABLED=false`) pending MoE fine-tuning; infrastructure and adapter paths remain in place for pickup.
 - **Batch runner**: `tools/batch_briefs.py` with phase-gated orchestration, meant as a production path for multi-brief runs. UI wiring is planned, not yet done.
 
 ## Sample run
@@ -25,21 +25,28 @@ Six posters from a single batch on 2026-04-18 — three briefs, two variants eac
 Default flow, `LAYOUT_FIRST_ENABLED=true`:
 
 ```
-User input
+One of four input paths:
+  A. Wizard         - describe, style, size, text  (UI)
+  B. Vibe           - one sentence -> LLM drafts copy + direction, then wizard (UI)
+  C. Upload JSON    - paste/upload a full brief, skip wizard (UI /upload-json)
+  D. Batch JSON     - upload or CLI with many briefs (UI /upload-batch-json or tools.batch_briefs)
     |
- 0. Vibe (optional)   - one-sentence -> copy + direction (base LLM)
+    v
+  Brief JSON: canvas, style, background_description, elements
     |
  1. Design            - image prompt, palette, style tags (base LLM)
     |
  2. Layout            - visual-pick: retrieve templates + VLM rank
     |
- 3. Image gen         - FLUX.2 Klein 4B-NVFP4 via ComfyUI; prompt
-                        conditioned on the chosen layout. Regional
-                        workflow applies a text-zone mask so the
+ 3. Image gen         - FLUX.2 Klein (size from COMFY_FLUX_SIZE, 9B default)
+                        via ComfyUI; prompt conditioned on the chosen layout.
+                        Regional workflow applies a text-zone mask so the
                         background stays calm where text will land.
     |
  4. VLM analysis      - review of the actual background image; adjust
-                        colour, bbox, effects per element
+                        colour and effects per element (bbox tweaks pass
+                        through only if <=150 canvas units; larger moves
+                        revert to the template bbox)
     |
  5. Typography        - font family, weight, style (base LLM)
     |
@@ -62,7 +69,7 @@ target elements (role, chars, lines, words)
                      its chars/lines (greedy bipartite, 3-pass strict->relaxed->bbox-fallback)
 [3] style cascade    prefer templates sharing the most style tags, walking
                      threshold down to 0 so mismatch doesn't starve retrieval
-[4] rank             by (shared_tags, fit_score, style_overlap)
+[4] rank             by (rating_score, shared_tags, fit_score, style_overlap)
 [5] archetype-diverse pick   walk ranked list, skip duplicate bbox archetypes
                              until k candidates
       |
@@ -73,7 +80,7 @@ Each picked template keeps its `bbox`, alignment, rotation, and layout type. Tar
 
 **Ratings sidecar** (`data/template_ratings.jsonl`): templates can be marked `loved`, `preferred`, or `rejected`. Rating is the primary sort key at rank time (`loved > preferred > unrated > rejected`), with structural fit as the tiebreaker. Rejected templates still fall through as a last resort if nothing better matches. Written by the Results-page rating workflow in the UI.
 
-**Why not LLM layout generation anymore?** Successive LoRA fine-tunes produced safe layouts, and slot resizing either collided adjacent slots or shrank text below legibility. Curated templates keep layouts in the design space of real posters. The LLM path remains as a fallback (`LAYOUT_VISUAL_PICK_ENABLED=false`) and LoRA 2 will be revisited once MoE fine-tuning is working.
+**Why not LLM layout generation right now?** Successive LoRA fine-tunes produced safe layouts, and slot resizing either collided adjacent slots or shrank text below legibility. Curated templates keep layouts in the design space of real posters. The LLM paths remain wired as fallbacks (`LAYOUT_VISUAL_PICK_ENABLED=false` for pure-LLM, `LAYOUT_FEWSHOT_ENABLED=true` for retrieval-augmented LLM). LoRA 2 will be revisited once MoE fine-tuning is working.
 
 ### How styles are decided
 
@@ -99,26 +106,28 @@ Bottom line: **tag normalisation means capitalisation and punctuation don't matt
 Kept for when visual-pick has no candidates. Two sub-paths:
 
 - **Few-shot** (`LAYOUT_FEWSHOT_ENABLED=true`): `FewShotLayoutPredictor` retrieves K similar training examples and asks the base LLM to emit a new layout.
-- **Plain LLM**: asks the model to emit a layout with no retrieval context. Would use the `layout` LoRA adapter if `LORA_LAYOUT_ENABLED=true` and one is loaded.
+- **Plain LLM**: asks the model to emit a layout with no retrieval context. Routes to the `layout` LoRA adapter when `LORA_LAYOUT_ENABLED=true` and a `LORA_LAYOUT_PATH` is loaded; otherwise hits the base model.
 
 See `docs/lora-training-and-serving.md` for the LoRA training story (not currently active).
 
 ### Image gen: regional workflow
 
-When `COMFY_WORKFLOW_REGIONAL=true` and a layout has element bboxes, the pipeline builds a greyscale mask of the text-zone rectangles and submits the regional workflow `generation/Flux2-Klein-4B-Regional-NVFP4.json`. The mask applies a "calm background" sub-prompt to the masked regions so the generator leaves readable space where text will land. The non-regional workflow is still there for comparison.
+When `COMFY_WORKFLOW_REGIONAL=true` and a layout has element bboxes, the pipeline builds a greyscale mask of the text-zone rectangles and submits a regional workflow. The workflow filename is resolved at runtime as `Flux2-Klein-<size>-Regional-NVFP4.json` (or `...-Regional.json` when `COMFY_USE_NVFP4=false`). The mask applies a "calm background" sub-prompt to the masked regions so the generator leaves readable space where text will land. The non-regional workflow (`Flux2-Klein-<size>.json`) is still there for comparison.
 
-NVFP4 is the default and fastest path on GB10 (`COMFY_USE_NVFP4=true`, backed by `comfy_kitchen` in the container). A BF16 4B path and a 9B path also exist; the 9B path has not been re-validated post the container migration.
+NVFP4 is the current production path on GB10 (`COMFY_USE_NVFP4=true`, backed by `comfy_kitchen` in the `comfyui-spark` container). Both 4B and 9B NVFP4 workflows are on disk; flip `COMFY_FLUX_SIZE` between `4b` and `9b` to switch.
 
 ### Models
 
 | Role | Model | Notes |
 |---|---|---|
-| LLM + VLM | Qwen3.5-35B-A3B-FP8 | Serves every text / vision LLM stage: design, layout ranking, VLM analysis, typography. Via vLLM on port 8005. |
-| Image gen | FLUX.2 Klein 4B-NVFP4 | Default. Regional workflow + text-zone mask. |
-| Image gen (alt) | FLUX.2 Klein 4B BF16 | Baseline. Works but ~40% slower. |
-| Image gen (alt) | FLUX.2 Klein 9B (FP8 or BF16) | Available, not re-benchmarked since the container migration. |
+| LLM + VLM (current) | Gemma-4-26B-A4B-it NVFP4 | Active baseline via `.env`. vLLM on port 8005. Serves design, layout ranking, VLM background analysis, and typography. |
+| LLM + VLM (A/B) | Qwen3.5-35B-A3B-FP8, Qwen3.6-35B-A3B-FP8 | Admin-UI start buttons swap compose files. Same port, one at a time. |
+| LLM + VLM (legacy) | Qwen3.5-27B-FP8 + layout LoRA | Port 8004. Kept for LoRA pickup work. |
+| Image gen (current) | FLUX.2 Klein 9B NVFP4 | Default with current env (`COMFY_FLUX_SIZE=9b`, `COMFY_USE_NVFP4=true`). Regional workflow + text-zone mask. |
+| Image gen (alt) | FLUX.2 Klein 4B NVFP4 | Flip `COMFY_FLUX_SIZE=4b`. Faster, smaller model. |
+| Image gen (alt) | FLUX.2 Klein 4B BF16 | `COMFY_USE_NVFP4=false` + `4b`. |
 
-LoRAs are **retired** pending a working MoE fine-tune. `LORA_IMAGE_PROMPT_ENABLED=false` and `LORA_LAYOUT_ENABLED=false` reflect that. The design and layout prompts are on the base A3B model.
+LoRAs are **paused** - `LORA_IMAGE_PROMPT_ENABLED=false` and `LORA_LAYOUT_ENABLED=false` in `.env` route design and layout to the base model. Adapter checkpoints (`models/lora_adapter_{design,layout}/`) and the 27B+LoRA compose file remain for pickup work.
 
 ### Multi-variant batch
 

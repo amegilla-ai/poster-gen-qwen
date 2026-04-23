@@ -3,6 +3,7 @@ import os
 import sys
 import uuid
 import json
+import shutil
 import subprocess
 import socket
 import asyncio
@@ -337,12 +338,15 @@ async def job_status(request: Request, poster_id: str):
         ratings = load_poster_ratings(poster_id)
         num_v = job.get("num_variants", 1)
         widgets = {}
+        flagged = load_flagged_variants(poster_id)
         if num_v > 1:
             for i in range(num_v):
-                widgets[i] = render_rating_widget(poster_id, i, current=ratings.get(i))
+                widgets[i] = render_rating_widget(
+                    poster_id, i, current=ratings.get(i), flagged=(i in flagged))
         else:
-            widgets["single"] = render_rating_widget(poster_id, "single",
-                                                    current=ratings.get("single"))
+            widgets["single"] = render_rating_widget(
+                poster_id, "single", current=ratings.get("single"),
+                flagged=("single" in flagged))
         return templates.TemplateResponse("results.html", {
             "request": request, "poster_id": poster_id,
             "result": job.get("result"), "num_variants": num_v,
@@ -450,6 +454,156 @@ def _log_poster_rating(poster_id: str, variant, template_id, rating: str) -> Non
         }) + "\n")
 
 
+def _flagged_images_dir() -> Path:
+    return root_path / "data" / "image_good_examples"
+
+
+def _flagged_images_path() -> Path:
+    return _flagged_images_dir() / "index.jsonl"
+
+
+def _flagged_image_copy_name(poster_id: str, variant_val) -> str:
+    """Stable filename used when we copy the flagged background image into the
+    good-examples folder. `variant_val` is an int or None (single-variant)."""
+    suffix = f"_v{variant_val}" if variant_val is not None else ""
+    return f"{poster_id}{suffix}.png"
+
+
+def _find_log_file(poster_id: str) -> Path | None:
+    """Locate the verbose .log for this poster_id. Batch runs put it under
+    runs/<stamp>/logs/<poster_id>.log; single runs put it under logs/. Return
+    the newest match, or None if not found."""
+    candidates = []
+    for p in (root_path / "logs").glob(f"{poster_id}.log"):
+        candidates.append(p)
+    for p in (root_path / "runs").glob(f"*/logs/{poster_id}.log"):
+        candidates.append(p)
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def _extract_image_inputs_from_log(log_path: Path, variant) -> dict:
+    """Pull the image-prompt and its upstream inputs out of a job log.
+
+    The pipeline logs per-variant:
+      [v<n>] Layout output:\\n{...}
+      [v<n>] Image prompt: <final FLUX string>
+      [v<n>] Regional calm prompt: <calm sub-prompt>
+      [v<n>] VLM output:\\n{...}      (post-image; re-prints the brief +
+                                       design JSON that shaped the image,
+                                       so it's the convenient single source
+                                       for background_description,
+                                       brief_anchors, final_image_prompt,
+                                       palette, style_tags, mood)
+
+    For single-variant (non-batch) runs there is no [v<n>] tag, and the
+    design fields appear in a `Design output:` block instead.
+    """
+    prefix = f"[v{variant}] " if variant not in (None, "single") else ""
+    text = log_path.read_text(errors="replace")
+    lines = text.splitlines()
+
+    def _find_line(needle: str) -> str | None:
+        for line in lines:
+            if prefix and prefix not in line:
+                continue
+            if needle in line:
+                _, _, rest = line.partition(needle)
+                return rest.strip()
+        return None
+
+    def _find_block_after(header: str) -> str | None:
+        for idx, line in enumerate(lines):
+            if prefix and prefix not in line:
+                continue
+            if header not in line:
+                continue
+            block = []
+            for follow in lines[idx + 1:]:
+                if not follow.strip():
+                    break
+                if follow[:4].isdigit() and "-" in follow[:10]:
+                    break
+                block.append(follow)
+            return "\n".join(block).strip() or None
+        return None
+
+    def _parse_json_block(block: str | None):
+        if not block:
+            return None
+        try:
+            return json.loads(block)
+        except json.JSONDecodeError:
+            return block
+
+    # VLM output block is the batch-run source for design+brief fields.
+    # Design output block is the single-variant-run fallback.
+    vlm_block = _parse_json_block(_find_block_after("VLM output:"))
+    design_block = _parse_json_block(_find_block_after("Design output:"))
+    source = vlm_block if isinstance(vlm_block, dict) else (design_block if isinstance(design_block, dict) else {})
+
+    design_fields = {}
+    if source:
+        for k in ("background_description", "style", "final_image_prompt",
+                 "brief_anchors", "palette", "style_tags", "mood"):
+            if k in source:
+                design_fields[k] = source[k]
+
+    return {
+        "final_flux_prompt": _find_line("Image prompt: "),
+        "regional_calm_prompt": _find_line("Regional calm prompt: "),
+        "layout": _parse_json_block(_find_block_after("Layout output:")),
+        "design": design_fields or None,
+    }
+
+
+def load_flagged_variants(poster_id: str) -> set:
+    """Return set of variant keys currently flagged as good examples for this
+    poster_id. Variant keys are ints or the string 'single'."""
+    out: set = set()
+    path = _flagged_images_path()
+    if not path.exists():
+        return out
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("poster_id") != poster_id:
+            continue
+        v = d.get("variant")
+        out.add("single" if v is None else v)
+    return out
+
+
+def _rewrite_flagged(entries: list) -> None:
+    path = _flagged_images_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for d in entries:
+            f.write(json.dumps(d) + "\n")
+
+
+def _read_flagged() -> list:
+    path = _flagged_images_path()
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
 def load_poster_ratings(poster_id: str) -> dict:
     """Return {variant_key: rating} for the given poster. variant_key is the
     integer variant index, or the string 'single' for non-batch runs. Uses
@@ -477,9 +631,10 @@ def load_poster_ratings(poster_id: str) -> dict:
     return out
 
 
-def render_rating_widget(poster_id: str, variant_key, current: str = None) -> str:
-    """Render the rating-buttons + status-line HTML used by both the initial
-    page render and the POST response. `variant_key` is an int or 'single'."""
+def render_rating_widget(poster_id: str, variant_key, current: str = None, flagged: bool = False) -> str:
+    """Render the rating-buttons + flag toggle + status-line HTML used by both
+    the initial page render and the POST response. `variant_key` is an int or
+    'single'."""
     container_id = f"rate-wrap-{variant_key}"
     btns = []
     for r in ("loved", "preferred", "rejected"):
@@ -501,6 +656,20 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None) -> st
             f'hx-trigger="click consume">'
             f'{RATING_ICONS[r]} {RATING_LABELS[r]}</button>'
         )
+    flag_bg = "#d4a017" if flagged else "transparent"
+    flag_fg = "#fff" if flagged else "inherit"
+    flag_border = f"1.5px solid {flag_bg if flagged else 'var(--rule)'}"
+    flag_label = "🚩🖼 flagged as good image" if flagged else "🚩🖼 flag as good image"
+    flag_btn = (
+        f'<button type="button" class="btn" '
+        f'style="width:100%; font-size:0.66rem; padding:0.3rem 0.2rem; margin-top:0.3rem; '
+        f'background:{flag_bg}; color:{flag_fg}; border:{flag_border}; '
+        f'white-space:nowrap; text-align:center; overflow:hidden;" '
+        f'hx-post="/flag-good-image/{poster_id}/{variant_key}" '
+        f'hx-target="#{container_id}" hx-swap="outerHTML" '
+        f'hx-trigger="click consume">'
+        f'{flag_label}</button>'
+    )
     status = ""
     if current:
         status = (f'<div style="font-size:0.65rem; color:var(--muted); margin-top:0.3rem;">'
@@ -509,7 +678,7 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None) -> st
     return (
         f'<div id="{container_id}">'
         f'<div style="display:flex; gap:0.3rem; align-items:center; margin-top:0.2rem;">'
-        f'{"".join(btns)}</div>{status}</div>'
+        f'{"".join(btns)}</div>{flag_btn}{status}</div>'
     )
 
 
@@ -544,7 +713,99 @@ async def rate_variant(poster_id: str, variant: str, rating: str):
     _update_template_rating(template_id, rating)
     _log_poster_rating(poster_id, variant_val, template_id, rating)
 
-    return HTMLResponse(render_rating_widget(poster_id, variant_key, current=rating))
+    flagged = variant_key in load_flagged_variants(poster_id)
+    return HTMLResponse(render_rating_widget(poster_id, variant_key, current=rating, flagged=flagged))
+
+
+@app.post("/flag-good-image/{poster_id}/{variant}")
+async def flag_good_image(poster_id: str, variant: str):
+    """Toggle the 'good image' flag for a poster variant. When flagged, copies
+    the raw background image into data/image_good_examples/ and appends a record
+    to data/image_good_examples/index.jsonl containing the final FLUX prompt
+    and every upstream input that shaped it (design input, system prompt,
+    design LLM output, regional calm prompt). Re-clicking unflags and removes
+    both the record and the image copy."""
+    if variant == "single":
+        sidecar = root_path / "posters" / f"{poster_id}.json"
+        variant_val = None
+        variant_key = "single"
+    else:
+        try:
+            variant_val = int(variant)
+        except ValueError:
+            return HTMLResponse("Invalid variant", status_code=400)
+        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
+        variant_key = variant_val
+
+    entries = _read_flagged()
+    already = [e for e in entries if e.get("poster_id") == poster_id
+               and (e.get("variant") == variant_val)]
+    ratings = load_poster_ratings(poster_id)
+    current_rating = ratings.get(variant_key)
+
+    flagged_dir = _flagged_images_dir()
+
+    if already:
+        # Toggle off - remove the copied image too
+        for e in already:
+            rel = e.get("image")
+            if rel:
+                copy_path = flagged_dir / rel
+                if copy_path.exists():
+                    try:
+                        copy_path.unlink()
+                    except OSError:
+                        pass
+        remaining = [e for e in entries
+                     if not (e.get("poster_id") == poster_id
+                             and e.get("variant") == variant_val)]
+        _rewrite_flagged(remaining)
+        add_log(f"Gallery: unflagged good-image {poster_id} v{variant}")
+        return HTMLResponse(render_rating_widget(
+            poster_id, variant_key, current=current_rating, flagged=False))
+
+    # Toggle on - gather payload
+    sidecar_data = {}
+    if sidecar.exists():
+        try:
+            sidecar_data = json.loads(sidecar.read_text())
+        except json.JSONDecodeError:
+            sidecar_data = {}
+
+    log_path = _find_log_file(poster_id)
+    log_inputs = {}
+    if log_path is not None:
+        log_inputs = _extract_image_inputs_from_log(log_path, variant_val)
+
+    # Copy the raw background image (no text overlay) into the good-examples
+    # folder so the JSONL and its images travel together.
+    src_bg = root_path / "posters" / f"{sidecar.stem}_bg.png"
+    copied_rel = None
+    if src_bg.exists():
+        flagged_dir.mkdir(parents=True, exist_ok=True)
+        copy_name = _flagged_image_copy_name(poster_id, variant_val)
+        try:
+            shutil.copy2(src_bg, flagged_dir / copy_name)
+            copied_rel = copy_name
+        except OSError as e:
+            add_log(f"Gallery: flag copy failed {src_bg.name}: {e}")
+
+    record = {
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "poster_id": poster_id,
+        "variant": variant_val,
+        "image": copied_rel,
+        "source_background_path": str(src_bg),
+        "canvas": sidecar_data.get("canvas", {}),
+        "template_id": sidecar_data.get("template_id"),
+        "log_path": str(log_path) if log_path else None,
+        **log_inputs,
+    }
+    entries.append(record)
+    _rewrite_flagged(entries)
+    add_log(f"Gallery: flagged good-image {poster_id} v{variant}")
+    return HTMLResponse(render_rating_widget(
+        poster_id, variant_key, current=current_rating, flagged=True))
 
 
 # Pipeline options — UI currently only exposes "standard" (visual-pick multi-variant with
@@ -687,6 +948,7 @@ def _attach_batch_rating_widgets(batch: dict) -> None:
             b["rating_widgets"] = {}
             continue
         ratings = load_poster_ratings(b["poster_id"])
+        flagged = load_flagged_variants(b["poster_id"])
         widgets = {}
         for vidx in result.keys():
             # ratings keys are ints from load_poster_ratings
@@ -695,7 +957,8 @@ def _attach_batch_rating_widgets(batch: dict) -> None:
             except (TypeError, ValueError):
                 key_int = vidx
             widgets[vidx] = render_rating_widget(
-                b["poster_id"], key_int, current=ratings.get(key_int))
+                b["poster_id"], key_int, current=ratings.get(key_int),
+                flagged=(key_int in flagged))
         b["rating_widgets"] = widgets
 
 
@@ -776,9 +1039,11 @@ async def gallery(request: Request):
     # Attach rating widgets per variant
     for p in posters:
         ratings = load_poster_ratings(p["poster_id"])
+        flagged = load_flagged_variants(p["poster_id"])
         for v in p["variants"]:
             v["rating_widget"] = render_rating_widget(
-                p["poster_id"], v["variant"], current=ratings.get(v["variant"]))
+                p["poster_id"], v["variant"], current=ratings.get(v["variant"]),
+                flagged=(v["variant"] in flagged))
 
     return templates.TemplateResponse("gallery.html", {
         "request": request, "posters": posters,

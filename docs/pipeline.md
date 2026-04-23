@@ -58,7 +58,7 @@ Multi-variant batches run stages 1 and 4-6 in parallel across variants. Stage 2 
 ## Stage 1: Design LLM
 
 **Prompt:** `prompts/1_design_prompt.txt`
-**Model:** Qwen3.5-35B-A3B-FP8 via vLLM at port 8005 (`LLM_BASE_MODEL`, `VLLM_ENDPOINT`)
+**Model:** `LLM_BASE_MODEL` via vLLM at `VLLM_ENDPOINT` (current baseline: Gemma-4-26B-A4B-it NVFP4 on port 8005; see `.env` for the live value)
 **Code:** `DesignPredictor.predict_design`
 
 **Input** (`_build_sanitized_design_input`):
@@ -147,17 +147,20 @@ Used for offline "what got picked, for what input" analysis across runs.
 
 ## Stage 3: Image generation
 
-**Backend:** ComfyUI (`IMAGE_BACKEND=comfyui`, `COMFYUI_URL=http://127.0.0.1:8189` - the `comfyui-blackwell-docker` container) or diffusers direct.
-**Model:** FLUX.2-Klein 4B (BF16) at `~/ComfyUI/models/unet/flux2-klein-4b.safetensors`; NVFP4 variant available when `COMFY_USE_NVFP4=true`.
+**Backend:** ComfyUI (`IMAGE_BACKEND=comfyui`, `COMFYUI_URL=http://127.0.0.1:8188` - the `comfyui-spark` container built from `~/DGX-Spark-ComfyUI/`) or diffusers direct.
+**Model:** FLUX.2-Klein, size picked by `COMFY_FLUX_SIZE` (`4b` or `9b`, default in env is `9b`). NVFP4 variant used when `COMFY_USE_NVFP4=true`. Weights resolved by ComfyUI from the container's `~/ComfyUI/models/` bind-mount.
 
 ### Workflow selection
 
-`pipeline.py:599-611` picks the ComfyUI workflow:
+`Pipeline._stage_image_generation` picks the ComfyUI workflow at runtime. `<size>` expands from `COMFY_FLUX_SIZE` (uppercased):
 
 | Flags | Workflow | Notes |
 |---|---|---|
-| `COMFY_WORKFLOW_REGIONAL=true` + `LAYOUT_FIRST_ENABLED=true` + layout has elements | `Flux2-Klein-4B-Regional.json` or `-NVFP4.json` | Uses text-zone mask |
-| Otherwise | `Flux2-Klein-4B.json` | No mask, full-frame subject |
+| `COMFY_WORKFLOW_REGIONAL=true` + `LAYOUT_FIRST_ENABLED=true` + layout has elements + `COMFY_USE_NVFP4=true` | `Flux2-Klein-<size>-Regional-NVFP4.json` | Current production path. Uses text-zone mask. |
+| Regional + layout has elements + `COMFY_USE_NVFP4=false` | `Flux2-Klein-<size>-Regional.json` | Regional without NVFP4. |
+| Regional mask build fails, or regional conditions not met | `Flux2-Klein-<size>.json` | No mask, full-frame subject. Fallback. |
+
+Missing combination: `Flux2-Klein-9B-Regional.json` does not exist on disk. Setting `COMFY_FLUX_SIZE=9b` + `COMFY_USE_NVFP4=false` + `COMFY_WORKFLOW_REGIONAL=true` would request a file that isn't there and ComfyUI would fail. Stick with NVFP4 for 9B or switch size to 4B.
 
 ### Regional conditioning
 
@@ -338,25 +341,31 @@ See `docs/comfy-mem.md` for the underlying GB10 contention analysis.
 
 ## Feature flags
 
-All in `.env` via `utilities/config.py`:
+All read by `utilities/config.py` via `os.getenv`. Two defaults matter: the **code default** (what you get with no `.env`) and the **live value** (what's in your `.env`). They often differ.
 
-| Flag | Default | Effect |
-|---|---|---|
-| `LAYOUT_FIRST_ENABLED` | true | Run Stage 2 before Stage 3 (needed for regional mask) |
-| `LAYOUT_VISUAL_PICK_ENABLED` | true | Enable Stage 2a+2b (retrieval + optional VLM ranking). If false, skip to fallback chain. |
-| `LAYOUT_VISUAL_PICK_USE_VLM` | true | Use VLM to rank the contact sheet; if false, take retrieval order directly |
-| `LAYOUT_VISUAL_PICK_K` | 4 | Number of candidates to retrieve and rank |
-| `LAYOUT_FEWSHOT_ENABLED` | false | Second fallback: retrieval-augmented LLM generation (`FewShotLayoutPredictor`) |
-| `LAYOUT_FEWSHOT_K` | 4 | Number of few-shot examples injected into the layout prompt |
-| `LAYOUT_FEWSHOT_RETRIEVAL_TEMP` | 0.15 | Softmax temperature for variant diversity in few-shot retrieval |
-| `LAYOUT_INDEX_PATH` | `data/layout_index.jsonl` | Corpus used by both visual-pick and few-shot retrieval |
-| `COMFY_WORKFLOW_REGIONAL` | true | Use regional mask workflow in Stage 3 |
-| `COMFY_USE_NVFP4` | false | Point ComfyUI at the NVFP4 klein UNet (needs FP4-aware loader to actually accelerate) |
-| `PIPELINE_PHASE_GATED` | false | `batch_briefs` uses the phase-gated runner. Recommended for multi-brief runs on GB10; avoids vLLM/ComfyUI GPU contention. See "Phase-gated batch runner" section above. |
-| `ENABLE_VLM` | true | Run Stage 4; skip for speed/lower quality |
-| `PARALLEL_IMAGE_LAYOUT` | true | In non-layout-first mode, run Stage 2 and 3 concurrently |
-| `ENABLE_CACHE` | true | Cache LLM calls in `.cache/llm/` by prompt hash |
-| `LORA_LAYOUT_ENABLED` | true | Use the layout LoRA when available (currently `LORA_LAYOUT_PATH=`, no adapter loaded) |
+| Flag | Code default | Live `.env` | Effect |
+|---|---|---|---|
+| `LAYOUT_FIRST_ENABLED` | false | true | Run Stage 2 before Stage 3 (needed for regional mask) |
+| `LAYOUT_VISUAL_PICK_ENABLED` | false | true | Enable Stage 2a+2b (retrieval + optional VLM ranking). If false, skip to fallback chain. |
+| `LAYOUT_VISUAL_PICK_USE_VLM` | true | true | Use VLM to rank the contact sheet; if false, take retrieval order directly |
+| `LAYOUT_VISUAL_PICK_K` | 4 | (unset) | Number of candidates to retrieve and rank |
+| `LAYOUT_FEWSHOT_ENABLED` | false | (unset) | Second fallback: retrieval-augmented LLM generation (`FewShotLayoutPredictor`) |
+| `LAYOUT_FEWSHOT_K` | 4 | (unset) | Number of few-shot examples injected into the layout prompt |
+| `LAYOUT_FEWSHOT_RETRIEVAL_TEMP` | 0.15 | (unset) | Softmax temperature for variant diversity in few-shot retrieval |
+| `LAYOUT_INDEX_PATH` | `data/layout_index.jsonl` | (unset) | Corpus used by both visual-pick and few-shot retrieval |
+| `COMFY_WORKFLOW_REGIONAL` | false | true | Use regional mask workflow in Stage 3 |
+| `COMFY_USE_NVFP4` | false | true | Use the NVFP4 klein UNet (4B or 9B per `COMFY_FLUX_SIZE`). Accelerated in the `comfyui-spark` container via `comfy_kitchen`. |
+| `COMFY_FLUX_SIZE` | 4b | 9b | UNet size. Must have a matching weight file on the ComfyUI host. |
+| `PIPELINE_PHASE_GATED` | false | (unset) | `batch_briefs` uses the phase-gated runner. Recommended for multi-brief runs on GB10; avoids vLLM/ComfyUI GPU contention. |
+| `ENABLE_VLM` | true | true | Run Stage 4; skip for speed/lower quality |
+| `PARALLEL_IMAGE_LAYOUT` | false | true | In non-layout-first mode, run Stage 2 and 3 concurrently |
+| `ENABLE_CACHE` | true | true | Cache LLM calls by prompt hash |
+| `LORA_IMAGE_PROMPT_ENABLED` | true | false | Route design stage to the image-prompt LoRA when available |
+| `LORA_LAYOUT_ENABLED` | true | false | Route layout stage to the layout LoRA when available |
+| `LLM_FAMILY` | qwen | gemma | Drives payload quirks: Qwen gets `chat_template_kwargs.enable_thinking=False` and a ` /no_think` suffix; Gemma gets neither. |
+| `IMAGE_BACKEND` | comfyui | comfyui | `comfyui` or `diffusers`. Diffusers path is lazy-imported only when selected. |
+
+The "Live `.env`" column reflects the repo's current `.env` file. Flags listed as `(unset)` use the code default. If you nuke `.env`, you'll land on the code-default column - a noticeably different pipeline (pre-visual-pick layout, no regional mask, Qwen payload quirks, LoRA-on).
 
 ---
 

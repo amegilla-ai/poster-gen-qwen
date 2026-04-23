@@ -442,12 +442,17 @@ class Pipeline:
         temperature = VARIANT_TEMPERATURES[variant_idx % len(VARIANT_TEMPERATURES)]
         from generation.design_layout_predictor import DesignPredictor
         from generation.layout_visual_retrieval import normalize_tag
+        t0 = time.time()
+        summary_log(self.id, f"Design: start", variant=variant_idx)
         predictor = DesignPredictor(self.client, self.prompts_dir, model=self.design_model)
         design = predictor.predict_design(self._build_sanitized_design_input(), temperature=temperature)
         user_tags_raw = (self.poster_input.get("style", {}) or {}).get("poster_style", []) or []
         user_tags = [t for t in (normalize_tag(x) for x in user_tags_raw if x) if t]
         if user_tags:
             design["style_tags"] = user_tags
+        elapsed = time.time() - t0
+        summary_log(self.id, f"Design: done in {elapsed:.1f}s — {', '.join(design.get('style_tags', []))}",
+                    variant=variant_idx)
         return design
 
     def _generate_single_variant(self, design, variant_idx, output_path):
@@ -549,6 +554,8 @@ class Pipeline:
         from collections import Counter
         from generation.visual_pick_layout_predictor import VisualPickLayoutPredictor
 
+        t0 = time.time()
+        summary_log(self.id, f"Visual-pick: start ({num_variants} variants)")
         input_roles = Counter(e.get("role", "?") for e in self.poster_input.get("elements", []))
         log(self.id, f"visual-pick: input roles={dict(input_roles)}, "
                      f"style_tags={designs[0].get('style_tags', [])}")
@@ -568,6 +575,7 @@ class Pipeline:
         if layouts is None:
             log(self.id, "visual-pick: retriever returned 0 candidates - "
                          "no template matches this role composition")
+            summary_log(self.id, f"Visual-pick: done in {time.time()-t0:.1f}s — 0 candidates (fallback)")
             return None
 
         # Append one line to the consolidated template-selection log so we
@@ -577,6 +585,7 @@ class Pipeline:
         except Exception as e:
             log(self.id, f"template-selection log write failed: {e}")
 
+        summary_log(self.id, f"Visual-pick: done in {time.time()-t0:.1f}s — {num_variants} layouts")
         return {i: layouts[i] for i in range(num_variants)}
 
     def _log_template_selection(self, designs, layouts, num_variants):
@@ -736,12 +745,15 @@ class Pipeline:
         text_layer = self._stage_rendering(typo, variant=v)
         t_compose = time.time()
         final = self.composer.compose(bg, text_layer)
-        log(self.id, f"Compose: done in {time.time()-t_compose:.1f}s", variant=v)
+        compose_s = time.time() - t_compose
+        log(self.id, f"Compose: done in {compose_s:.1f}s", variant=v)
+        summary_log(self.id, f"Compose: done in {compose_s:.1f}s", variant=v)
         vpath = str(output_path).replace(".png", f"_v{variant_idx}.png")
         t_save = time.time()
         path = self._save_poster(final, vpath)
         bg_path = Path(str(path).replace(".png", "_bg.png"))
         bg_path.write_bytes(bg)
+        save_s = time.time() - t_save
         # Extract the picked template id from the layout before typography
         # may have stripped it off the elements.
         template_id = None
@@ -759,7 +771,9 @@ class Pipeline:
         }
         sidecar_path = Path(str(path).replace(".png", ".json"))
         sidecar_path.write_text(json.dumps(sidecar, indent=2))
-        log(self.id, f"Save: done in {time.time()-t_save:.1f}s → {path} (+sidecar)", variant=v)
+        save_total_s = time.time() - t_save
+        log(self.id, f"Save: done in {save_total_s:.1f}s → {path} (+sidecar)", variant=v)
+        summary_log(self.id, f"Save: done in {save_total_s:.1f}s", variant=v)
         summary_log(self.id, f"[v{v}] Total: {time.time()-t_variant:.1f}s → {path}")
         return path
 
