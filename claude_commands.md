@@ -1,5 +1,65 @@
 # Commands
 
+## Generate style-gallery thumbnails [2026-04-24]
+
+Generates a 2:3 portrait thumbnail per entry in `ui/styles.json`, writing to the path in each style's `image` field (overwrites existing files). Uses `Flux2-Klein-9B-Regional-NVFP4.json` at 512x768 with no mask set (default placeholder is all-black = main prompt covers full frame = effectively non-regional).
+
+Dry-run to preview planned prompts + output paths without calling ComfyUI.
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && python3 -m tools.generate_style_thumbnails --dry-run
+```
+
+Run a single style (for iterating on one subject).
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && python3 -m tools.generate_style_thumbnails --only "Bauhaus"
+```
+
+Run only styles whose image file is currently missing.
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && python3 -m tools.generate_style_thumbnails --missing-only
+```
+
+Full run (113 styles, ~26 min at ~14s/image).
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && python3 -m tools.generate_style_thumbnails
+```
+
+Custom dimensions.
+
+```bash
+cd /home/haidij/Projects/poster-gen-qwen && python3 -m tools.generate_style_thumbnails --width 640 --height 960
+```
+
+## Retained poster archive - cleanup helpers [2026-04-24]
+
+On first UI import after the retained-archive refactor, `_migrate_retained_archive()` runs and moves signal-bearing variants into `posters/retained/`. Stragglers in `posters/` whose duplicates already exist in `retained/` are deleted automatically.
+
+Verify migration results.
+
+```bash
+ls /home/haidij/Projects/poster-gen-qwen/posters/retained/ | wc -l
+```
+
+```bash
+wc -l /home/haidij/Projects/poster-gen-qwen/posters/retained/index.jsonl
+```
+
+Legacy `data/kept_posters/` after migration (safe to leave; migration empties the files it moved).
+
+```bash
+ls /home/haidij/Projects/poster-gen-qwen/data/kept_posters/
+```
+
+Optional: remove legacy dir after confirming retained/ is populated.
+
+```bash
+rm -rf /home/haidij/Projects/poster-gen-qwen/data/kept_posters
+```
+
 ## Fix fontconfig "looped directory detected" false positive [2026-04-21]
 
 ```bash

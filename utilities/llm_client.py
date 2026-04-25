@@ -60,14 +60,17 @@ class LLMClient:
             repetition_penalty=repetition_penalty,
         )
         if schema and LLM_GUIDED_JSON_ENABLED and LLM_BACKEND == "vllm":
-            # vLLM's /v1/chat/completions accepts guided_json as a TOP-LEVEL
-            # field on the POST body. `extra_body` is an OpenAI Python SDK
-            # construct that flattens its contents into the request - when
-            # we POST raw JSON directly, vLLM sees "extra_body" as an
-            # unknown key and silently ignores its contents, so the
-            # sampler-time schema constraint never fires. Setting it at the
-            # top level is the correct wire format.
-            payload["guided_json"] = schema
+            # vLLM 0.19+ removed the legacy `guided_json` field. The current
+            # API is OpenAI-compatible `response_format` with a json_schema
+            # wrapper - xgrammar is wired behind it. Older vLLM versions
+            # that still honour guided_json will ignore response_format, so
+            # keeping a legacy fallback under extra_body is safe for mixed
+            # deployments.
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "stage_output", "schema": schema},
+            }
+            payload["guided_json"] = schema  # legacy fallback
             payload.setdefault("extra_body", {})["guided_json"] = schema
 
         logger.debug(f"LLM request: model={model} lora={payload.get('lora')} endpoint={self._url()}")

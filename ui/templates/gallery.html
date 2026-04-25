@@ -4,13 +4,11 @@
 
 <div class="page-label">Gallery</div>
 <div class="page-title">All Posters</div>
-<div class="page-desc">Every poster in the posters/ directory, grouped by brief. Rate, download PNG, download editable SVG. Most recent first.</div>
+<div class="page-desc">Every disposable poster in <code>posters/</code>, grouped by brief. Rating, flagging or keeping a variant moves it to <a href="/retained">retained</a> instead. Most recent first.</div>
 
-<!-- Flush disk space: deletes posters, rendered intermediates, and per-run logs
-     older than the cutoff. Preserves anything flagged as a good image or rated
-     loved/preferred. Two-click confirm: preview first, then delete. -->
-<div style="display:flex; gap:0.5rem; align-items:center; margin:0.75rem 0; font-size:0.65rem;">
-  <span style="color:var(--muted);">Disk cleanup:</span>
+<div style="display:flex; gap:0.5rem; align-items:center; margin:0.75rem 0; font-size:0.65rem; flex-wrap:wrap;">
+  <a href="/retained" class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem;">📦 Retained archive →</a>
+  <span style="color:var(--muted); margin-left:auto;">Disk cleanup:</span>
   <label style="color:var(--muted);">
     keep last
     <input type="number" id="keep-days" value="2" min="0" max="30"
@@ -23,8 +21,8 @@
           hx-target="#flush-panel" hx-swap="innerHTML">
     🧹 Preview flush
   </button>
-  <span style="color:var(--muted); font-size:0.58rem;">
-    protects kept posters + flagged-good images + loved/preferred ratings
+  <span style="color:var(--muted); font-size:0.58rem; width:100%;">
+    retained/ is never touched by flush - signalled variants already live there
   </span>
 </div>
 <div id="flush-panel" style="margin-bottom:0.75rem;"></div>
@@ -53,10 +51,10 @@
     <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.6rem; width:100%; max-width:100%; box-sizing:border-box;">
       {% for v in p.variants %}
       <div style="display:flex; flex-direction:column; gap:0.3rem; min-width:0;">
-        <a href="/posters/{{ v.filename }}" target="_blank"
+        <a href="{{ v.url_prefix }}/{{ v.filename }}" target="_blank"
            style="display:block; line-height:0; background:#222; border:1px solid var(--rule);
                   aspect-ratio: 3 / 4; overflow:hidden; width:100%;">
-          <img src="/posters/{{ v.filename }}"
+          <img src="{{ v.url_prefix }}/{{ v.filename }}"
                style="width:100%; height:100%; object-fit:contain; display:block;"
                alt="variant {{ v.variant }}">
         </a>
@@ -87,10 +85,10 @@
             {% endif %}
           </span>
           <span style="white-space:nowrap;">
-            <a href="/posters/{{ v.filename }}" download style="font-size:0.58rem;">png</a>
+            <a href="{{ v.url_prefix }}/{{ v.filename }}" download style="font-size:0.58rem;">png</a>
             {% if v.has_sidecar %}
             &middot;
-            <a href="/posters/{{ p.poster_id }}_v{{ v.variant }}.svg" download
+            <a href="{{ v.url_prefix }}/{{ p.poster_id }}_v{{ v.variant }}.svg" download
                style="font-size:0.58rem;">svg</a>
             {% endif %}
             &middot;

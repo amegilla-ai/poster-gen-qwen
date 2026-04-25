@@ -2,16 +2,16 @@
 
 A FastAPI + HTMX app that generates designed posters on an NVIDIA DGX Spark (Grace-Blackwell GB10). The pipeline combines a single vLLM server for LLM + VLM work with a patched ComfyUI container for image generation. Posters are composed end-to-end from a brief: background image, layout-aware text placement, typography, and render.
 
-## Quick status (2026-04-23)
+## Quick status (2026-04-24)
 
 - Runs on DGX Spark GB10 with 128 GB unified memory. Production baseline.
 - **Image gen**: FLUX.2 Klein 9B (NVFP4) via the patched `comfyui-spark` container, regional workflow with text-zone mask. 4B NVFP4 and BF16 variants are also wired - pipeline picks the workflow from `COMFY_FLUX_SIZE` / `COMFY_USE_NVFP4` / `COMFY_WORKFLOW_REGIONAL` env flags.
 - **LLM + VLM**: Gemma-4-26B-A4B-it NVFP4 served by vLLM on port 8005. Handles design, layout ranking, VLM background analysis, and typography. Qwen3.5-35B-A3B-FP8 and Qwen3.6-35B-A3B-FP8 compose files are also wired as admin-UI A/B options.
 - **Layout**: template retrieval + multimodal VLM ranking (visual-pick). LoRA-based layout generation is **paused** (`LORA_*_ENABLED=false`) pending MoE fine-tuning; infrastructure and adapter paths remain in place for pickup.
-- **Styles**: 109 movements across 9 categories, loaded from `ui/styles.json` (hot-editable). The `/style` page groups by category with collapsible sections. Visual prompts are structured form language -> palette -> mark-making -> material so FLUX gets appearance-led direction rather than composition abstractions.
+- **Styles**: 113 movements across 9 categories, loaded from `ui/styles.json` (hot-editable). The `/style` page groups by category for picking; `/styles` is a full-page reference gallery with every style's thumbnail + prompts. Visual prompts are structured form language -> palette -> mark-making -> material so FLUX gets appearance-led direction rather than composition abstractions.
 - **Style fan-out**: one brief can expand into N posters via `style.style_mode="per_style"`. Supports per-poster multi-tag stacks (`list[list[str]]`) from JSON. Fan-out auto-routes to the batch dashboard.
-- **Batch runner**: `tools/batch_briefs.py` (CLI) and `/upload-batch-json` (UI) both use the phase-gated runner. One failed brief no longer aborts a batch - phase isolation + JSON sanitizer retries + vLLM `guided_json` constraints keep partial batches alive.
-- **Gallery tools**: rate (loved/preferred/rejected → template ratings), flag as good image (prompt archive), keep (protected archive), preview-and-flush for disk cleanup.
+- **Batch runner**: `tools/batch_briefs.py` (CLI) and `/upload-batch-json` (UI) both use the phase-gated runner. One failed brief no longer aborts a batch - phase isolation + JSON sanitizer retries + vLLM `response_format` constraints keep partial batches alive.
+- **Gallery tools**: main gallery (`/gallery`) lists disposable output in `posters/`; retained page (`/retained`) lists archived variants in `posters/retained/`. Any retention signal (rate, flag, keep) moves a variant from gallery to retained. Flush cleans the main gallery only.
 
 ## Sample run
 
@@ -127,7 +127,11 @@ Each picked template keeps its `bbox`, alignment, rotation, and layout type. Tar
 
 A poster has two sources of style tags: what the user picks, and what the design LLM generates.
 
-**User-picked styles.** The UI (`/style` page) shows a curated gallery of ~110 movements (Bauhaus, Swiss, Constructivism, Art Deco, Cyberpunk, Risograph, Japanese Woodblock, Vaporwave, Sashiko, Kilim, ...) grouped into 9 categories (Classical & Print, Historical & Regional, Contemporary Design, Street & Graffiti, Music & Subculture, Regional & Folk, Gaming & Digital, Fiber & Textile, Material & Craft). Styles and categories live in `ui/styles.json`; `ui/config.py` loads and validates them at startup. Each style has a short description, a `visual_prompt` (how the image should feel, structured form->palette->marks->material), and a `typography_prompt` (how the text should feel). Users can select one or more across any category. These land in the brief as `style.poster_style`.
+**User-picked styles.** The UI (`/style` page) shows a curated gallery of 113 movements (Bauhaus, Swiss, Constructivism, Art Deco, Cyberpunk, Risograph, Japanese Woodblock, Vaporwave, Sashiko, Kilim, ...) grouped into 9 categories (Classical & Print, Historical & Regional, Contemporary Design, Street & Graffiti, Music & Subculture, Regional & Folk, Gaming & Digital, Fiber & Textile, Material & Craft). Styles and categories live in `ui/styles.json`; `ui/config.py` loads and validates them at startup. Each style has a short description, a `visual_prompt` (how the image should feel, structured form->palette->marks->material), and a `typography_prompt` (how the text should feel). Users can select one or more across any category. These land in the brief as `style.poster_style`.
+
+**Style palette philosophy.** Some visual_prompts name specific hues because the movement IS those colours (De Stijl primaries, Sashiko indigo/white, Blueprint white-on-cyan, Delftware cobalt on tin-white - definitional and kept). Others describe *palette character* only (saturation, register, count, warmth) rather than specific hues, so the design LLM and user brief can steer actual colours freely. This split was hardened 2026-04-24: 30 definitional styles retain specific colours, the rest describe character so "1960s diner aesthetic Mid-Century Modern" doesn't get locked to mustard/teal just because the movement's visual_prompt once said so.
+
+**Style thumbnails.** Each style carries a 512x768 reference thumbnail at `ui/static/styles/<slug>.png`, used by the `/style` picker AND the `/styles` full-page reference gallery. Regenerate all thumbnails with `python -m tools.generate_style_thumbnails`; the script hand-curates one concrete subject per style and combines it with the style's visual_prompt. Typographic styles (Letterpress, Swiss, Constructivism, Graffiti Wildstyle, etc.) opt out of the default no-text trailer so their thumbnails show the type treatment that IS the style.
 
 **Design-stage tags.** The design LLM returns its own `style_tags` in the design JSON (see `prompts/1_design_prompt.txt` for the controlled vocabulary it picks from). The pipeline merges user tags with design tags before retrieval, with user tags taking priority when present.
 
@@ -198,7 +202,7 @@ Existing paths are untouched; the flag just dispatches to a different batch-leve
 
 Three independent defences against LLM-output failures in batch runs:
 
-1. **`guided_json` schema constraint** (`utilities/llm_client.py` + `generation/schemas.py`). The design stage attaches `DESIGN_STAGE_SCHEMA` on every vLLM request as a top-level `guided_json` field on the POST body. xgrammar masks tokens whose next-step choice would violate the schema, so the model cannot produce malformed JSON, wrong palette arity, invalid `background_tone`, or missing required keys. Toggled by `LLM_GUIDED_JSON_ENABLED` (default true).
+1. **`response_format` schema constraint** (`utilities/llm_client.py` + `generation/schemas.py`). The design stage attaches `DESIGN_STAGE_SCHEMA` on every vLLM request via `response_format: {type: json_schema, json_schema: {...}}` - the OpenAI-compatible structured-outputs API that vLLM 0.19+ wires to xgrammar. xgrammar masks tokens whose next-step choice would violate the schema, so the model cannot produce malformed JSON, wrong palette arity, invalid `background_tone`, or missing required keys. A legacy `guided_json` top-level field is also included for older vLLM builds. Toggled by `LLM_GUIDED_JSON_ENABLED` (default true). NOTE: vLLM 0.19 removed the legacy `guided_json` field - code that ONLY sends `guided_json` gets no constraint on current builds.
 2. **JSON sanitizer retries** (`utilities/llm_client.py::parse_json_response`). Three recovery passes if parsing still fails: strip trailing commas, strip non-ASCII glyphs in structural positions (Gemma-NVFP4 occasionally samples CJK chars where whitespace should go), collapse double/leading commas. Each pass logs a `WARNING` on success.
 3. **Phase isolation** (`ui/main.py::run_batch_phase_gated`). One failed brief cannot abort the batch. Each phase catches per-brief exceptions, marks the brief `failed`, and continues. Phases 2 and 3 skip briefs that already failed upstream.
 
@@ -381,21 +385,26 @@ VLM_MAX_TOKENS=4096
 
 1. **Vibe** (optional) - enter one sentence; LLM generates copy + visual direction
 2. **Describe** - natural-language brief for concept, mood, purpose
-3. **Style** - pick one or more movements from 132 styles in 9 collapsible categories. Toggle **Combine** (one poster, merged styles) vs **Per-style fan-out** (one poster per style, routes to the batch dashboard).
+3. **Style** - pick one or more movements from 113 styles in 9 collapsible categories. Toggle **Combine** (one poster, merged styles) vs **Per-style fan-out** (one poster per style, routes to the batch dashboard). Separate `/styles` page (linked from the nav) is a full-width reference grid showing every style's thumbnail, info, visual_prompt, and typography_prompt for non-picking browsing.
 4. **Size** - preset (Instagram, A3, etc.) or custom pixel dimensions
 5. **Text** - headline, subheading, body, tagline, typographic-style description
 6. **Review** - summary + pipeline / variant options
 7. **Generating** - live per-stage progress; partial variants appear as each completes
 8. **Results** - download PNG or editable SVG; **rate, flag, or keep** the generated poster (see Gallery below); regenerate with same inputs
 
-## Gallery (`/gallery`)
+## Gallery (`/gallery`) and Retained archive (`/retained`)
 
-Every poster grouped by brief. Each variant has three independent signals plus disk tools:
+The gallery splits into two pages. The main gallery lists disposable working output - files in `posters/` top-level, subject to flush. The retained page lists archived variants - files in `posters/retained/`, never touched by flush. Any retention signal moves a variant from gallery -> retained; clearing the last signal moves it back.
 
-- **Rate** (💖 loved / 👍 preferred / 👎 rejected) - feeds `data/template_ratings.jsonl` keyed by `template_id`. At retrieval time, templates are sorted by rating priority (`loved` > `preferred` > unrated > `rejected`) as the primary ranking signal, then by structural fit. Rejected templates still surface when nothing better matches.
-- **Flag as good image** (🚩) - copies the raw background PNG into `data/image_good_examples/` and appends a record to `index.jsonl` with the final FLUX prompt, design LLM output, and layout placement. Prompt archive for future image research.
-- **Keep** (📌) - copies the sidecar JSON + background PNG into `data/kept_posters/`, plus an `index.jsonl` record with the full brief + design output. Explicit "protect this variant from any future flush." Self-sufficient payload for regeneration.
-- **Flush** - preview-and-confirm disk cleanup. Deletes `posters/`, `ui/rendered/`, `runs/`, and `logs/` files older than N days (default 2), preserving kept / flagged / rated variants per-variant (not per poster_id - flagging v1 does not protect v0/v2/v3).
+**Retention signals (any one moves the variant to `posters/retained/`):**
+
+- **Rate** (💖 loved / 👍 preferred / 👎 rejected) - feeds `data/template_ratings.jsonl` keyed by `template_id`. At retrieval time, templates are sorted by rating priority (`loved` > `preferred` > unrated > `rejected`) as the primary ranking signal, then by structural fit. Rejected templates still surface when nothing better matches. Any rating retains the variant.
+- **Flag as good image** (🚩) - copies the raw background PNG into `data/image_good_examples/` and appends a record to its `index.jsonl` with the final FLUX prompt, design LLM output, and layout placement. Prompt archive for future image research. Also retains the variant.
+- **Keep** (📌) - explicit "I want to hold on to this." Doesn't do anything other retention signals don't, but makes intent obvious in the widget state.
+
+On first move into `posters/retained/`, a record is appended to `posters/retained/index.jsonl` with the full brief + design LLM output + final FLUX prompt scraped from the run log. That payload survives any later log rotation, so the variant remains regeneratable even after the run's logs are flushed.
+
+**Flush** (main gallery only) - preview-and-confirm disk cleanup. Deletes files in `posters/` (top-level only), `ui/rendered/`, `runs/`, and `logs/` older than N days (default 2). `posters/retained/` is never touched.
 
 ## Admin UI
 
@@ -429,9 +438,15 @@ The sidecar JSON is what `tools/render_svg.py` (and the UI Download SVG button) 
 ```
 ui/
   main.py                          FastAPI app + job queue + admin routes + gallery (rate/flag/keep/flush)
+                                   + /styles reference route + /posters/<name> fallback-to-retained route
   config.py                        Loader for styles.json + size presets + model registry
-  styles.json                      132 style movements across 9 categories (source of truth)
-  templates/                       Jinja2 + HTMX templates
+  styles.json                      113 style movements across 9 categories (source of truth)
+  static/styles/                   512x768 reference thumbnails, one per style (regenerate with
+                                   tools/generate_style_thumbnails.py)
+  templates/
+    styles_reference.html          Full-width grid gallery of all styles with expandable prompts
+    retained.html                  Retained archive page (same widgets as gallery, no flush)
+    ... rest of the Jinja2+HTMX templates
 
 generation/
   pipeline.py                      Main pipeline (single + batch)
@@ -447,7 +462,7 @@ generation/
   poster_composition.py            Background + text layer compositor
   text_zone_mask.py                Regional-workflow mask builder + calm-prompt
   style_fanout.py                  Per-style brief expansion (list -> N briefs, design_context rebuild)
-  schemas.py                       JSON Schemas for vLLM guided_json (design stage)
+  schemas.py                       JSON Schemas for vLLM response_format (design stage)
   Flux2-Klein-4B-Regional-NVFP4.json  Regional ComfyUI workflow used by default
   Flux2-Klein-4B.json              Non-regional fallback workflow
   Flux2-Klein-9B.json              9B workflow (not re-benchmarked post-migration)
@@ -485,11 +500,19 @@ tools/
   compare_lora.py                  A/B compare two LoRA checkpoints
   diagnose_retrieval.py            Retrieval debugging
   eval_layout_fewshot.py           Few-shot layout evaluator
+  generate_style_thumbnails.py     Regenerate 512x768 style gallery thumbnails via ComfyUI
 
 data/
-  layout_index.jsonl               1038-row template index (retrieval corpus)
+  layout_index.jsonl               1037-row template index (retrieval corpus)
   template_ratings.jsonl           Per-template ratings: rejected / preferred / loved
   layout_pairs.jsonl               Design -> layout training pairs (historic)
+
+posters/
+  *.png / *.json / *.svg           Disposable working output (flushable)
+  retained/                        Archive of signal-bearing variants - rated, flagged, or kept.
+    *.png / *.json / *.svg         Moved here automatically on any retention signal
+    index.jsonl                    Per-variant record with regenerate payload
+                                   (brief, design LLM output, final FLUX prompt)
 
 docs/
   comfy-mem.md                     The GB10 unified-memory bug + patch + phase-gated runner

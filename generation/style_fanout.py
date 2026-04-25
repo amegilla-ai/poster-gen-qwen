@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 import uuid
 from typing import List
 
@@ -38,16 +39,28 @@ from generation.layout_visual_retrieval import normalize_tag
 
 MAX_SLUG_LEN = 40
 STACK_JOINER = "-and-"
+# Any char that's not alnum / underscore / hyphen gets collapsed out of the
+# slug so style names like "Throw-up / Bubble Tag" don't smuggle a path
+# separator into poster_id and break log/file path construction downstream.
+_SLUG_UNSAFE = re.compile(r"[^a-z0-9_\-]+")
 
 
 def _slug_for_stack(stack: List[str]) -> str:
     """Slugify a style stack into a filename-safe token.
 
-    Normalises each tag (lowercase, underscores), joins with `-and-`, and caps
-    total length. If capped, appends a short hash so distinct stacks that share
-    a prefix still produce distinct slugs.
+    Normalises each tag (lowercase, underscores), strips any remaining
+    filesystem-unsafe characters (e.g. '/'), joins with `-and-`, and caps
+    total length. If capped, appends a short hash so distinct stacks that
+    share a prefix still produce distinct slugs.
     """
-    parts = [normalize_tag(s) for s in stack if s and s.strip()]
+    parts = []
+    for s in stack:
+        if not s or not s.strip():
+            continue
+        cleaned = _SLUG_UNSAFE.sub("_", normalize_tag(s))
+        cleaned = re.sub(r"_+", "_", cleaned).strip("_-")
+        if cleaned:
+            parts.append(cleaned)
     if not parts:
         return "unstyled"
     joined = STACK_JOINER.join(parts)

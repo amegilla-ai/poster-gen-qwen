@@ -29,9 +29,46 @@ from generation.pipeline_postrender import main as pipeline_postrender
 
 app = FastAPI(title="Amegilla Poster v2")
 app.mount("/static", StaticFiles(directory="static"), name="static")
-app.mount("/posters", StaticFiles(directory=str(root_path / "posters")), name="posters")
+# /posters is served via a route below (not StaticFiles) so we can fall
+# through to posters/retained/ when a file has been moved into the
+# retained archive. Browsers holding stale gallery HTML keep working.
 templates = Jinja2Templates(directory="templates")
 templates.env.filters["fromjson"] = json.loads
+
+
+@app.get("/posters/{subpath:path}")
+async def serve_poster(subpath: str):
+    """Serve a file from posters/ OR posters/retained/ transparently.
+
+    Browsers may be holding stale gallery HTML that references a variant
+    at /posters/<name>.png even after the variant has been moved into
+    posters/retained/. Falling through here means those old URLs keep
+    working without a page refresh. /posters/retained/<name>.png explicit
+    paths still resolve directly.
+
+    Path is constrained to the posters/ tree to block ../ traversal.
+    """
+    base = root_path / "posters"
+    # Resolve and verify containment.
+    target = (base / subpath).resolve()
+    try:
+        target.relative_to(base.resolve())
+    except ValueError:
+        return HTMLResponse("forbidden", status_code=403)
+    if target.is_file():
+        return FileResponse(target)
+    # Fall through: maybe the file is in retained/ and the caller used the
+    # legacy top-level path.
+    if "/" not in subpath:  # only rewrite when caller asked for top level
+        retained = (base / "retained" / subpath).resolve()
+        try:
+            retained.relative_to(base.resolve())
+        except ValueError:
+            return HTMLResponse("forbidden", status_code=403)
+        if retained.is_file():
+            return FileResponse(retained)
+    return HTMLResponse("not found", status_code=404)
+
 
 from config import STYLES, STYLE_CATEGORIES, STYLES_BY_CATEGORY, SIZE_PRESETS, MODELS
 
@@ -43,6 +80,171 @@ _STYLE_REGISTRY = {s["name"]: s for s in STYLES}
 JOBS: dict[str, dict] = {}
 BATCHES: dict[str, dict] = {}
 SUBMIT_TOKENS: dict[str, str] = {}  # idempotency: submit_token -> batch_id
+
+
+def _migrate_retained_archive() -> None:
+    """One-time migration: reshape the old data/kept_posters/ archive into
+    posters/retained/, and move any variant in posters/ that has a signal
+    (kept / flagged / loved / preferred / rejected) into retained/. Safe
+    to call on every startup - each step is idempotent.
+    """
+    retained_dir = root_path / "posters" / "retained"
+    retained_dir.mkdir(parents=True, exist_ok=True)
+    retained_index = retained_dir / "index.jsonl"
+
+    # Load any existing retained index entries so we don't duplicate.
+    existing_pairs: set = set()
+    if retained_index.exists():
+        for line in retained_index.read_text().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                existing_pairs.add((rec.get("poster_id"), rec.get("variant")))
+            except json.JSONDecodeError:
+                continue
+
+    new_records: list = []
+
+    # 1. Bring forward records from data/kept_posters/index.jsonl if present.
+    legacy_index = root_path / "data" / "kept_posters" / "index.jsonl"
+    legacy_dir = root_path / "data" / "kept_posters"
+    if legacy_index.exists():
+        for line in legacy_index.read_text().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pair = (rec.get("poster_id"), rec.get("variant"))
+            if pair in existing_pairs or pair[0] is None:
+                continue
+            # Rewrite sidecar/bg paths to new location.
+            sfx = f"_v{pair[1]}" if pair[1] is not None else ""
+            rec["sidecar_path"] = f"posters/retained/{pair[0]}{sfx}.json"
+            rec["bg_path"] = f"posters/retained/{pair[0]}{sfx}_bg.png"
+            rec["kept"] = True  # explicit-keep is the only legacy signal
+            new_records.append(rec)
+            existing_pairs.add(pair)
+
+    # 2. Move any files still physically in data/kept_posters/ into retained/.
+    if legacy_dir.exists():
+        for f in legacy_dir.iterdir():
+            if not f.is_file() or f.name == "index.jsonl":
+                continue
+            dst = retained_dir / f.name
+            if dst.exists():
+                continue
+            try:
+                shutil.move(str(f), str(dst))
+            except OSError:
+                pass
+
+    # 3. Scan posters/ (top-level) for any signal-bearing variant and move it.
+    posters_dir = root_path / "posters"
+    if posters_dir.exists():
+        import re as _re
+        candidates: set = set()  # (pid, variant_val)
+
+        # Read signal sources.
+        flagged_path = root_path / "data" / "image_good_examples" / "index.jsonl"
+        if flagged_path.exists():
+            for line in flagged_path.read_text().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    pid = rec.get("poster_id")
+                    if pid:
+                        candidates.add((pid, rec.get("variant")))
+                except json.JSONDecodeError:
+                    continue
+        ratings_path = root_path / "logs" / "poster_ratings.jsonl"
+        if ratings_path.exists():
+            # Latest rating per (pid, variant) wins.
+            latest: dict = {}
+            for line in ratings_path.read_text().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                pid = rec.get("poster_id")
+                if not pid:
+                    continue
+                latest[(pid, rec.get("variant"))] = rec.get("rating")
+            for pair, r in latest.items():
+                if r in ("loved", "preferred", "rejected"):
+                    candidates.add(pair)
+        # Legacy kept_posters index contributes its pairs too.
+        for pair in existing_pairs:
+            candidates.add(pair)
+
+        # For each candidate, move files if they still live in posters/ top
+        # level. If a same-name file already exists in retained/ (from an
+        # earlier partial migration), drop the straggler in posters/ so the
+        # main gallery doesn't show a retained variant as disposable.
+        for pid, vval in candidates:
+            sfx = f"_v{vval}" if vval is not None else ""
+            names = [f"{pid}{sfx}.png", f"{pid}{sfx}_bg.png",
+                     f"{pid}{sfx}.json", f"{pid}{sfx}.svg"]
+            any_moved = False
+            for name in names:
+                src = posters_dir / name
+                dst = retained_dir / name
+                if not src.exists():
+                    continue
+                if dst.exists():
+                    # Keep the retained copy; drop the straggler.
+                    try:
+                        src.unlink()
+                    except OSError:
+                        pass
+                    continue
+                try:
+                    shutil.move(str(src), str(dst))
+                    any_moved = True
+                except OSError:
+                    pass
+            # Make sure an index record exists for this variant.
+            if (pid, vval) not in existing_pairs:
+                sidecar = retained_dir / f"{pid}{sfx}.json"
+                sidecar_data = {}
+                if sidecar.exists():
+                    try:
+                        sidecar_data = json.loads(sidecar.read_text())
+                    except json.JSONDecodeError:
+                        pass
+                new_records.append({
+                    "ts": datetime.now().isoformat(timespec="seconds"),
+                    "poster_id": pid,
+                    "variant": vval,
+                    "sidecar_path": f"posters/retained/{pid}{sfx}.json",
+                    "bg_path": f"posters/retained/{pid}{sfx}_bg.png",
+                    "canvas": sidecar_data.get("canvas", {}),
+                    "template_id": sidecar_data.get("template_id"),
+                    "template_rating": sidecar_data.get("template_rating"),
+                    "brief": None,
+                    "design": None,
+                    "final_flux_prompt": None,
+                    "log_path": None,
+                    "kept": False,  # only legacy kept_posters entries set this True above
+                })
+                existing_pairs.add((pid, vval))
+
+    if new_records:
+        with retained_index.open("a") as f:
+            for rec in new_records:
+                f.write(json.dumps(rec) + "\n")
+
+
+_migrate_retained_archive()
 
 
 def _persist_batch(batch_id: str, run_dir) -> None:
@@ -270,6 +472,17 @@ async def step_describe(request: Request):
 @app.get("/upload-json", response_class=HTMLResponse)
 async def upload_json(request: Request):
     return templates.TemplateResponse("upload_json.html", {"request": request})
+
+@app.get("/styles", response_class=HTMLResponse)
+async def styles_reference(request: Request):
+    """Full-page reference gallery: every style with thumbnail + prompts.
+    Grouped by category, grid reflows to fit viewport width."""
+    return templates.TemplateResponse("styles_reference.html", {
+        "request": request,
+        "categories": STYLE_CATEGORIES,
+        "styles_by_category": STYLES_BY_CATEGORY,
+        "total": len(STYLES),
+    })
 
 @app.get("/step/vibe", response_class=HTMLResponse)
 async def step_vibe(request: Request):
@@ -683,19 +896,24 @@ def _read_flagged() -> list:
     return out
 
 
-# ── Kept posters: a protected archive preserving everything needed to
-#    reference or regenerate a specific variant. Flush never touches these.
+# ── Retained posters: a protected archive of variants with any retention
+#    signal (kept / flagged / loved / preferred / rejected). Files physically
+#    live under posters/retained/ so the main gallery scan skips them and
+#    the flush sweep can never touch them. Each retained variant has one
+#    record in posters/retained/index.jsonl with the regenerate payload
+#    (full brief, design LLM output, final FLUX prompt) scraped from the
+#    run log at the time it first entered retained.
 
-def _kept_dir() -> Path:
-    return root_path / "data" / "kept_posters"
+def _retained_dir() -> Path:
+    return root_path / "posters" / "retained"
 
 
-def _kept_index_path() -> Path:
-    return _kept_dir() / "index.jsonl"
+def _retained_index_path() -> Path:
+    return _retained_dir() / "index.jsonl"
 
 
-def _read_kept() -> list:
-    path = _kept_index_path()
+def _read_retained() -> list:
+    path = _retained_index_path()
     if not path.exists():
         return []
     out = []
@@ -710,8 +928,8 @@ def _read_kept() -> list:
     return out
 
 
-def _rewrite_kept(entries: list) -> None:
-    path = _kept_index_path()
+def _rewrite_retained(entries: list) -> None:
+    path = _retained_index_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w") as f:
         for d in entries:
@@ -719,14 +937,190 @@ def _rewrite_kept(entries: list) -> None:
 
 
 def load_kept_variants(poster_id: str) -> set:
-    """Return set of variant keys currently kept for this poster_id."""
+    """Return set of variant keys explicitly kept (📌) for this poster_id.
+    Separate from load_retained_variants: a variant can be retained via
+    rating or flag without being explicitly kept."""
     out: set = set()
-    for d in _read_kept():
+    for d in _read_retained():
+        if d.get("poster_id") != poster_id:
+            continue
+        if not d.get("kept"):
+            continue
+        v = d.get("variant")
+        out.add("single" if v is None else v)
+    return out
+
+
+def load_retained_variants(poster_id: str) -> set:
+    """Return set of variant keys currently in the retained archive for
+    this poster_id (any retention signal active)."""
+    out: set = set()
+    for d in _read_retained():
         if d.get("poster_id") != poster_id:
             continue
         v = d.get("variant")
         out.add("single" if v is None else v)
     return out
+
+
+def _variant_key(variant_val):
+    """Normalise variant to the int/'single' key used across the module."""
+    return "single" if variant_val is None else variant_val
+
+
+def _variant_suffix(variant_val) -> str:
+    return f"_v{variant_val}" if variant_val is not None else ""
+
+
+def _variant_filenames(poster_id: str, variant_val) -> list:
+    """Return the four filenames that make up a variant on disk."""
+    sfx = _variant_suffix(variant_val)
+    return [f"{poster_id}{sfx}.png", f"{poster_id}{sfx}_bg.png",
+            f"{poster_id}{sfx}.json", f"{poster_id}{sfx}.svg"]
+
+
+def _resolve_variant_sidecar(poster_id: str, variant_val) -> Path:
+    """Return the sidecar Path for this variant, checking retained/ first
+    (files there win if both exist - a transient state during migration).
+    Returns the posters/ path even if it doesn't exist, so callers can
+    .exists()-check."""
+    sfx = _variant_suffix(variant_val)
+    name = f"{poster_id}{sfx}.json"
+    retained = _retained_dir() / name
+    if retained.exists():
+        return retained
+    return root_path / "posters" / name
+
+
+def _resolve_variant_bg(poster_id: str, variant_val) -> Path:
+    sfx = _variant_suffix(variant_val)
+    name = f"{poster_id}{sfx}_bg.png"
+    retained = _retained_dir() / name
+    if retained.exists():
+        return retained
+    return root_path / "posters" / name
+
+
+def _is_variant_retained(poster_id: str, variant_val) -> bool:
+    """Single source of truth: does a retained/index.jsonl entry exist?"""
+    key = _variant_key(variant_val)
+    return key in load_retained_variants(poster_id)
+
+
+def _variant_has_any_signal(poster_id: str, variant_val,
+                             kept: bool | None = None,
+                             flagged: bool | None = None,
+                             rated: bool | None = None) -> bool:
+    """True iff any retention signal is active for this variant. Callers
+    may pass already-computed booleans to save a few file reads."""
+    key = _variant_key(variant_val)
+    if kept is None:
+        kept = key in load_kept_variants(poster_id)
+    if flagged is None:
+        flagged = key in load_flagged_variants(poster_id)
+    if rated is None:
+        rated = load_poster_ratings(poster_id).get(key) in RATINGS
+    return bool(kept or flagged or rated)
+
+
+def _build_retained_payload(poster_id: str, variant_val) -> dict:
+    """Build the self-sufficient record written to retained/index.jsonl.
+    Scrapes brief + design + final FLUX prompt from the run log so the
+    payload survives any later log rotation."""
+    sidecar = _resolve_variant_sidecar(poster_id, variant_val)
+    sidecar_data = {}
+    if sidecar.exists():
+        try:
+            sidecar_data = json.loads(sidecar.read_text())
+        except json.JSONDecodeError:
+            sidecar_data = {}
+    log_path = _find_log_file(poster_id)
+    log_inputs = {}
+    if log_path is not None:
+        log_inputs = _extract_image_inputs_from_log(log_path, variant_val)
+    sfx = _variant_suffix(variant_val)
+    return {
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "poster_id": poster_id,
+        "variant": variant_val,
+        "sidecar_path": f"posters/retained/{poster_id}{sfx}.json",
+        "bg_path": f"posters/retained/{poster_id}{sfx}_bg.png",
+        "canvas": sidecar_data.get("canvas", {}),
+        "template_id": sidecar_data.get("template_id"),
+        "template_rating": sidecar_data.get("template_rating"),
+        "brief": log_inputs.get("brief"),
+        "design": log_inputs.get("design"),
+        "final_flux_prompt": log_inputs.get("final_flux_prompt"),
+        "log_path": str(log_path.relative_to(root_path)) if log_path else None,
+    }
+
+
+def _move_variant_files(poster_id: str, variant_val, direction: str) -> list:
+    """Move PNG / bg PNG / sidecar / SVG between posters/ and posters/retained/.
+    direction is 'to_retained' or 'from_retained'. Returns list of moved
+    filenames (for logging). Missing files are skipped silently."""
+    posters = root_path / "posters"
+    retained = _retained_dir()
+    retained.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for name in _variant_filenames(poster_id, variant_val):
+        if direction == "to_retained":
+            src, dst = posters / name, retained / name
+        else:
+            src, dst = retained / name, posters / name
+        if src.exists():
+            try:
+                shutil.move(str(src), str(dst))
+                moved.append(name)
+            except OSError as e:
+                add_log(f"Retained move failed ({direction}) {name}: {e}")
+    return moved
+
+
+def _sync_variant_location(poster_id: str, variant_val,
+                             kept: bool | None = None,
+                             flagged: bool | None = None,
+                             rated: bool | None = None,
+                             kept_toggle_active: bool = False) -> None:
+    """Reconcile a variant's location + index entry with its current signals.
+    Call after any rating / flag / keep toggle.
+
+    - If any signal is active: files move to retained/, index gets a record
+      (new or updated with current kept/flagged/rated flags).
+    - If no signal is active: files move back to posters/, index entry removed.
+
+    kept_toggle_active is the explicit 📌 state for this variant - it is
+    persisted on the retained index record so the gallery widget can render
+    the right state without scraping logs.
+    """
+    has_signal = _variant_has_any_signal(poster_id, variant_val,
+                                          kept=kept, flagged=flagged, rated=rated)
+    currently_retained = _is_variant_retained(poster_id, variant_val)
+
+    entries = _read_retained()
+    match = [e for e in entries
+             if e.get("poster_id") == poster_id and e.get("variant") == variant_val]
+    others = [e for e in entries
+              if not (e.get("poster_id") == poster_id and e.get("variant") == variant_val)]
+
+    if has_signal:
+        if not currently_retained:
+            moved = _move_variant_files(poster_id, variant_val, "to_retained")
+            add_log(f"Retained: moved {poster_id}{_variant_suffix(variant_val)} "
+                    f"to retained ({len(moved)} files)")
+            record = _build_retained_payload(poster_id, variant_val)
+        else:
+            # Preserve existing payload (ts, brief, design) but refresh kept flag.
+            record = match[0] if match else _build_retained_payload(poster_id, variant_val)
+        record["kept"] = bool(kept_toggle_active)
+        others.append(record)
+        _rewrite_retained(others)
+    else:
+        if currently_retained:
+            moved = _move_variant_files(poster_id, variant_val, "from_retained")
+            add_log(f"Retained: moved {poster_id}{_variant_suffix(variant_val)} "
+                    f"back to posters/ ({len(moved)} files)")
+        _rewrite_retained(others)
 
 
 def load_poster_ratings(poster_id: str) -> dict:
@@ -796,12 +1190,13 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None,
         f'hx-trigger="click consume">'
         f'{flag_label}</button>'
     )
-    # Keep toggle: copies sidecar + bg to data/kept_posters/ and protects the
-    # variant from the gallery flush. Binary - no note, no rating impact.
+    # Keep toggle: marks the variant as explicitly kept. The move into
+    # posters/retained/ is driven by _sync_variant_location and also
+    # happens for any rating or flag.
     keep_bg = "#1a6fd4" if kept else "transparent"
     keep_fg = "#fff" if kept else "inherit"
     keep_border = f"1.5px solid {keep_bg if kept else 'var(--rule)'}"
-    keep_label = "📌 kept (protected from flush)" if kept else "📌 keep (protect from flush)"
+    keep_label = "📌 kept (in retained archive)" if kept else "📌 keep (move to retained)"
     keep_btn = (
         f'<button type="button" class="btn" '
         f'style="width:100%; font-size:0.66rem; padding:0.3rem 0.2rem; margin-top:0.3rem; '
@@ -828,12 +1223,12 @@ def render_rating_widget(poster_id: str, variant_key, current: str = None,
 async def rate_variant(poster_id: str, variant: str, rating: str):
     """Rate a generated poster variant. Rating flows both to the template
     aggregate (data/template_ratings.jsonl) and the per-variant log
-    (logs/poster_ratings.jsonl). Variant is an integer index or 'single'."""
+    (logs/poster_ratings.jsonl). Variant is an integer index or 'single'.
+    Any rating (including rejected) moves the variant into retained/."""
     if rating not in RATINGS:
         return HTMLResponse(f"Invalid rating: {rating}", status_code=400)
 
     if variant == "single":
-        sidecar = root_path / "posters" / f"{poster_id}.json"
         variant_val = None
         variant_key = "single"
     else:
@@ -841,9 +1236,9 @@ async def rate_variant(poster_id: str, variant: str, rating: str):
             variant_val = int(variant)
         except ValueError:
             return HTMLResponse("Invalid variant", status_code=400)
-        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
         variant_key = variant_val
 
+    sidecar = _resolve_variant_sidecar(poster_id, variant_val)
     if not sidecar.exists():
         return HTMLResponse(f"Sidecar not found: {sidecar.name}", status_code=404)
 
@@ -857,6 +1252,9 @@ async def rate_variant(poster_id: str, variant: str, rating: str):
 
     flagged = variant_key in load_flagged_variants(poster_id)
     kept = variant_key in load_kept_variants(poster_id)
+    _sync_variant_location(poster_id, variant_val,
+                           kept=kept, flagged=flagged, rated=True,
+                           kept_toggle_active=kept)
     return HTMLResponse(render_rating_widget(
         poster_id, variant_key, current=rating, flagged=flagged, kept=kept))
 
@@ -870,7 +1268,6 @@ async def flag_good_image(poster_id: str, variant: str):
     design LLM output, regional calm prompt). Re-clicking unflags and removes
     both the record and the image copy."""
     if variant == "single":
-        sidecar = root_path / "posters" / f"{poster_id}.json"
         variant_val = None
         variant_key = "single"
     else:
@@ -878,8 +1275,9 @@ async def flag_good_image(poster_id: str, variant: str):
             variant_val = int(variant)
         except ValueError:
             return HTMLResponse("Invalid variant", status_code=400)
-        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
         variant_key = variant_val
+
+    sidecar = _resolve_variant_sidecar(poster_id, variant_val)
 
     entries = _read_flagged()
     already = [e for e in entries if e.get("poster_id") == poster_id
@@ -906,6 +1304,10 @@ async def flag_good_image(poster_id: str, variant: str):
         _rewrite_flagged(remaining)
         add_log(f"Gallery: unflagged good-image {poster_id} v{variant}")
         kept = variant_key in load_kept_variants(poster_id)
+        _sync_variant_location(poster_id, variant_val,
+                               kept=kept, flagged=False,
+                               rated=current_rating in RATINGS,
+                               kept_toggle_active=kept)
         return HTMLResponse(render_rating_widget(
             poster_id, variant_key, current=current_rating, flagged=False, kept=kept))
 
@@ -924,7 +1326,7 @@ async def flag_good_image(poster_id: str, variant: str):
 
     # Copy the raw background image (no text overlay) into the good-examples
     # folder so the JSONL and its images travel together.
-    src_bg = root_path / "posters" / f"{sidecar.stem}_bg.png"
+    src_bg = _resolve_variant_bg(poster_id, variant_val)
     copied_rel = None
     if src_bg.exists():
         flagged_dir.mkdir(parents=True, exist_ok=True)
@@ -950,20 +1352,21 @@ async def flag_good_image(poster_id: str, variant: str):
     _rewrite_flagged(entries)
     add_log(f"Gallery: flagged good-image {poster_id} v{variant}")
     kept = variant_key in load_kept_variants(poster_id)
+    _sync_variant_location(poster_id, variant_val,
+                           kept=kept, flagged=True,
+                           rated=current_rating in RATINGS,
+                           kept_toggle_active=kept)
     return HTMLResponse(render_rating_widget(
         poster_id, variant_key, current=current_rating, flagged=True, kept=kept))
 
 
 @app.post("/keep/{poster_id}/{variant}")
 async def keep_variant(poster_id: str, variant: str):
-    """Toggle the 'keep' flag for a poster variant. Keeping copies the sidecar
-    and background PNG into data/kept_posters/ and writes an index.jsonl record
-    containing the full brief + design LLM output (read from the run log) so
-    the poster can be regenerated or referenced after the regular posters/
-    folder is flushed. Re-clicking unkeeps and removes the copies."""
+    """Toggle the 'keep' flag for a poster variant. Sets/clears the `kept`
+    flag on the retained/index.jsonl record for this variant. Moves the
+    variant into posters/retained/ if it isn't there already, or back out
+    to posters/ if this toggle-off was the last retention signal."""
     if variant == "single":
-        sidecar = root_path / "posters" / f"{poster_id}.json"
-        bg_src = root_path / "posters" / f"{poster_id}_bg.png"
         variant_val = None
         variant_key = "single"
     else:
@@ -971,84 +1374,22 @@ async def keep_variant(poster_id: str, variant: str):
             variant_val = int(variant)
         except ValueError:
             return HTMLResponse("Invalid variant", status_code=400)
-        sidecar = root_path / "posters" / f"{poster_id}_v{variant_val}.json"
-        bg_src = root_path / "posters" / f"{poster_id}_v{variant_val}_bg.png"
         variant_key = variant_val
 
     ratings = load_poster_ratings(poster_id)
     current_rating = ratings.get(variant_key)
     flagged = variant_key in load_flagged_variants(poster_id)
+    currently_kept = variant_key in load_kept_variants(poster_id)
+    new_kept = not currently_kept
 
-    entries = _read_kept()
-    already = [e for e in entries
-               if e.get("poster_id") == poster_id and e.get("variant") == variant_val]
-
-    kept_dir = _kept_dir()
-
-    if already:
-        # Toggle off - remove copies from kept_posters/
-        for e in already:
-            for key in ("sidecar_path", "bg_path"):
-                rel = e.get(key)
-                if rel:
-                    p = root_path / rel
-                    if p.exists():
-                        try:
-                            p.unlink()
-                        except OSError:
-                            pass
-        remaining = [e for e in entries
-                     if not (e.get("poster_id") == poster_id and e.get("variant") == variant_val)]
-        _rewrite_kept(remaining)
-        add_log(f"Gallery: unkept {poster_id} v{variant}")
-        return HTMLResponse(render_rating_widget(
-            poster_id, variant_key, current=current_rating,
-            flagged=flagged, kept=False))
-
-    # Toggle on - copy files + build record
-    kept_dir.mkdir(parents=True, exist_ok=True)
-    suffix = f"_v{variant_val}" if variant_val is not None else ""
-    sidecar_dst = kept_dir / f"{poster_id}{suffix}.json"
-    bg_dst = kept_dir / f"{poster_id}{suffix}_bg.png"
-    try:
-        if sidecar.exists():
-            shutil.copy2(sidecar, sidecar_dst)
-        if bg_src.exists():
-            shutil.copy2(bg_src, bg_dst)
-    except OSError as e:
-        add_log(f"Gallery: keep copy failed {poster_id} v{variant}: {e}")
-
-    # Pull brief + design from the run log so the kept record is self-sufficient.
-    sidecar_data = {}
-    if sidecar.exists():
-        try:
-            sidecar_data = json.loads(sidecar.read_text())
-        except json.JSONDecodeError:
-            sidecar_data = {}
-    log_path = _find_log_file(poster_id)
-    log_inputs = {}
-    if log_path is not None:
-        log_inputs = _extract_image_inputs_from_log(log_path, variant_val)
-
-    record = {
-        "ts": datetime.now().isoformat(timespec="seconds"),
-        "poster_id": poster_id,
-        "variant": variant_val,
-        "sidecar_path": str(sidecar_dst.relative_to(root_path)) if sidecar_dst.exists() else None,
-        "bg_path": str(bg_dst.relative_to(root_path)) if bg_dst.exists() else None,
-        "canvas": sidecar_data.get("canvas", {}),
-        "template_id": sidecar_data.get("template_id"),
-        "brief": log_inputs.get("brief"),
-        "design": log_inputs.get("design"),
-        "final_flux_prompt": log_inputs.get("final_flux_prompt"),
-        "log_path": str(log_path.relative_to(root_path)) if log_path else None,
-    }
-    entries.append(record)
-    _rewrite_kept(entries)
-    add_log(f"Gallery: kept {poster_id} v{variant}")
+    _sync_variant_location(poster_id, variant_val,
+                           kept=new_kept, flagged=flagged,
+                           rated=current_rating in RATINGS,
+                           kept_toggle_active=new_kept)
+    add_log(f"Gallery: {'kept' if new_kept else 'unkept'} {poster_id} v{variant}")
     return HTMLResponse(render_rating_widget(
         poster_id, variant_key, current=current_rating,
-        flagged=flagged, kept=True))
+        flagged=flagged, kept=new_kept))
 
 
 # Pipeline options — UI currently only exposes "standard" (visual-pick multi-variant with
@@ -1288,21 +1629,19 @@ async def batches_list(request: Request):
     })
 
 
-@app.get("/gallery", response_class=HTMLResponse)
-async def gallery(request: Request):
-    """Show every poster variant in the posters/ dir grouped by poster_id,
-    with thumbnails, SVG download and rating widget per variant. Works
-    regardless of whether the batch is in-memory - the filesystem is source
-    of truth.
-    """
-    posters_dir = root_path / "posters"
+def _scan_poster_dir(scan_dir: Path, url_prefix: str) -> list:
+    """Return a list of poster groups found in scan_dir. Shared by the main
+    gallery and the retained page. url_prefix is the static-mount path each
+    filename should hang off (e.g. '/posters' or '/posters/retained')."""
     groups: dict[str, list[dict]] = {}
-    for png in posters_dir.glob("*.png"):
+    if not scan_dir.exists():
+        return []
+    for png in scan_dir.glob("*.png"):
+        if not png.is_file():
+            continue
         name = png.stem
-        # Skip the _bg side files
         if name.endswith("_bg"):
             continue
-        # Expect <poster_id>_v<n>.png or just <poster_id>.png
         if "_v" in name:
             pid, _, vstr = name.rpartition("_v")
             try:
@@ -1312,11 +1651,8 @@ async def gallery(request: Request):
         else:
             pid, vidx = name, 0
         mtime = png.stat().st_mtime
-        sidecar_path = posters_dir / f"{name}.json"
+        sidecar_path = scan_dir / f"{name}.json"
         has_sidecar = sidecar_path.exists()
-        # Peek at template_id to distinguish template-driven variants (carry a
-        # template filename) from LLM-wildcard variants (template_id is None).
-        # template_rating says why a template won: loved/preferred/unrated.
         template_id = None
         template_rating = None
         if has_sidecar:
@@ -1329,18 +1665,16 @@ async def gallery(request: Request):
         groups.setdefault(pid, []).append({
             "variant": vidx,
             "filename": png.name,
+            "url_prefix": url_prefix,
             "has_sidecar": has_sidecar,
             "template_id": template_id,
             "template_rating": template_rating,
             "mtime": mtime,
         })
-    # Sort variants inside each group, and groups by most recent variant mtime
     for pid, variants in groups.items():
         variants.sort(key=lambda v: v["variant"])
     posters = []
     for pid, variants in groups.items():
-        # If batch prefix suffix present (e.g. "foo__abc123"), display the
-        # clean name and keep the full id for rating / download paths.
         if "__" in pid:
             display, _, run_suffix = pid.rpartition("__")
         else:
@@ -1353,8 +1687,6 @@ async def gallery(request: Request):
             "mtime": max(v["mtime"] for v in variants),
         })
     posters.sort(key=lambda p: p["mtime"], reverse=True)
-
-    # Attach rating widgets per variant
     for p in posters:
         ratings = load_poster_ratings(p["poster_id"])
         flagged = load_flagged_variants(p["poster_id"])
@@ -1363,47 +1695,90 @@ async def gallery(request: Request):
             v["rating_widget"] = render_rating_widget(
                 p["poster_id"], v["variant"], current=ratings.get(v["variant"]),
                 flagged=(v["variant"] in flagged), kept=(v["variant"] in kept))
+    return posters
 
+
+@app.get("/gallery", response_class=HTMLResponse)
+async def gallery(request: Request):
+    """Show every disposable poster variant in the posters/ dir (retained
+    variants live under posters/retained/ and appear on /retained instead).
+    Filesystem is source of truth - no JOBS/BATCHES dependency."""
+    posters = _scan_poster_dir(root_path / "posters", "/posters")
     return templates.TemplateResponse("gallery.html", {
         "request": request, "posters": posters,
     })
 
 
+@app.get("/retained", response_class=HTMLResponse)
+async def retained_gallery(request: Request):
+    """Show every retained poster variant (kept / flagged / rated). Same
+    widgets as /gallery, minus the flush button. Files live under
+    posters/retained/ with a per-variant record in retained/index.jsonl
+    carrying the regenerate payload (brief, design, final FLUX prompt)."""
+    posters = _scan_poster_dir(_retained_dir(), "/posters/retained")
+    return templates.TemplateResponse("retained.html", {
+        "request": request, "posters": posters,
+    })
+
+
+def _remove_retained_index_entries(poster_id: str, variant_val=None) -> int:
+    """Drop retained/index.jsonl entries for a poster_id (all variants if
+    variant_val is unset, else just that variant). Returns count removed."""
+    entries = _read_retained()
+    if variant_val is None:
+        keep = [e for e in entries if e.get("poster_id") != poster_id]
+    else:
+        keep = [e for e in entries
+                if not (e.get("poster_id") == poster_id
+                        and e.get("variant") == variant_val)]
+    removed = len(entries) - len(keep)
+    if removed:
+        _rewrite_retained(keep)
+    return removed
+
+
 @app.post("/gallery/delete-variant")
-async def gallery_delete_variant(request: Request, poster_id: str = Form(...), variant: int = Form(...)):
-    """Delete a single variant: its PNG, _bg PNG, and sidecar JSON. Ratings log
-    is append-only and left alone."""
-    posters_dir = root_path / "posters"
+async def gallery_delete_variant(request: Request, poster_id: str = Form(...),
+                                 variant: int = Form(...),
+                                 source: str = Form("gallery")):
+    """Delete a single variant: its PNG, _bg PNG, sidecar JSON, SVG - from
+    whichever location it lives in. `source` controls the redirect target
+    so the retained page doesn't bounce users to /gallery."""
     removed = []
-    for name in (f"{poster_id}_v{variant}.png",
-                 f"{poster_id}_v{variant}_bg.png",
-                 f"{poster_id}_v{variant}.json",
-                 f"{poster_id}_v{variant}.svg"):
-        p = posters_dir / name
-        if p.exists():
-            p.unlink()
-            removed.append(name)
+    for name in _variant_filenames(poster_id, variant):
+        for directory in (root_path / "posters", _retained_dir()):
+            p = directory / name
+            if p.exists():
+                p.unlink()
+                removed.append(name)
+    _remove_retained_index_entries(poster_id, variant)
     add_log(f"Gallery: deleted variant {poster_id}_v{variant} ({len(removed)} files)")
-    return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/gallery"})
+    redirect = "/retained" if source == "retained" else "/gallery"
+    return HTMLResponse("", status_code=200, headers={"HX-Redirect": redirect})
 
 
 @app.post("/gallery/delete-poster")
-async def gallery_delete_poster(request: Request, poster_id: str = Form(...)):
-    """Delete every file for a poster_id: all variants' PNGs, _bg PNGs and JSONs."""
-    posters_dir = root_path / "posters"
+async def gallery_delete_poster(request: Request, poster_id: str = Form(...),
+                                source: str = Form("gallery")):
+    """Delete every file for a poster_id from posters/ and posters/retained/."""
     removed = []
-    for p in posters_dir.glob(f"{poster_id}_v*"):
-        p.unlink()
-        removed.append(p.name)
-    # Also handle the no-variant case (just <poster_id>.png / .json / .svg)
-    for name in (f"{poster_id}.png", f"{poster_id}_bg.png", f"{poster_id}.json",
-                 f"{poster_id}.svg"):
-        p = posters_dir / name
-        if p.exists():
-            p.unlink()
-            removed.append(name)
+    for directory in (root_path / "posters", _retained_dir()):
+        if not directory.exists():
+            continue
+        for p in directory.glob(f"{poster_id}_v*"):
+            if p.is_file():
+                p.unlink()
+                removed.append(p.name)
+        for name in (f"{poster_id}.png", f"{poster_id}_bg.png",
+                     f"{poster_id}.json", f"{poster_id}.svg"):
+            p = directory / name
+            if p.exists():
+                p.unlink()
+                removed.append(name)
+    _remove_retained_index_entries(poster_id)
     add_log(f"Gallery: deleted poster {poster_id} ({len(removed)} files)")
-    return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/gallery"})
+    redirect = "/retained" if source == "retained" else "/gallery"
+    return HTMLResponse("", status_code=200, headers={"HX-Redirect": redirect})
 
 
 def _plan_flush(keep_days: int = 2) -> dict:
@@ -1411,101 +1786,32 @@ def _plan_flush(keep_days: int = 2) -> dict:
 
     Returns {
       delete: list[Path],   # paths that would be removed
-      keep:   dict,         # reason -> count (flagged / rated / fresh)
+      keep:   dict,         # reason -> count (fresh / retained_dir)
       bytes:  int,          # total bytes that would be freed
     }
-    Preserves:
-      - anything in data/kept_posters/index.jsonl (explicit keep)
-      - anything in data/image_good_examples/index.jsonl (flagged good image)
-      - anything referenced in data/template_ratings.jsonl is a TEMPLATE id,
-        not a poster_id, so doesn't affect poster files
-      - anything in logs/poster_ratings.jsonl as `loved` or `preferred`
-      - anything modified in the last `keep_days` days
+
+    Retention signals (kept / flagged / loved / preferred / rejected) no
+    longer need survival checks here - those variants live under
+    posters/retained/ and this sweep only touches posters/ (top level),
+    ui/rendered/, runs/, and legacy logs/. Files in retained/ are
+    untouched.
     """
     import time
     cutoff = time.time() - keep_days * 86400
 
-    # Gather (poster_id, variant) pairs that must survive regardless of age.
-    # Protection is PER-VARIANT: flagging v1 does not protect v0/v2/v3.
-    # Variant is int for multi-variant posters or None for single-variant.
-    kept_pairs: set = set()
-    kept_path = root_path / "data" / "kept_posters" / "index.jsonl"
-    if kept_path.exists():
-        for line in kept_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-                pid = rec.get("poster_id")
-                if pid:
-                    kept_pairs.add((pid, rec.get("variant")))
-            except json.JSONDecodeError:
-                continue
-
-    flagged_pairs: set = set()
-    flagged_path = root_path / "data" / "image_good_examples" / "index.jsonl"
-    if flagged_path.exists():
-        for line in flagged_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-                pid = rec.get("poster_id")
-                if pid:
-                    flagged_pairs.add((pid, rec.get("variant")))
-            except json.JSONDecodeError:
-                continue
-
-    rated_pairs: set = set()
-    ratings_path = root_path / "logs" / "poster_ratings.jsonl"
-    if ratings_path.exists():
-        for line in ratings_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-                if rec.get("rating") in ("loved", "preferred"):
-                    pid = rec.get("poster_id")
-                    if pid:
-                        rated_pairs.add((pid, rec.get("variant")))
-            except json.JSONDecodeError:
-                continue
-
     delete: list = []
     total_bytes = 0
-    kept = {"kept": 0, "flagged": 0, "rated": 0, "fresh": 0}
+    kept = {"fresh": 0, "retained_dir": 0}
 
-    # Posters dir: delete old files whose (poster_id, variant) pair isn't protected.
+    # Posters dir (top level only - posters/retained/ is skipped).
     posters_dir = root_path / "posters"
+    retained_root = _retained_dir()
     if posters_dir.exists():
-        import re as _re
         for p in posters_dir.iterdir():
+            if p == retained_root:
+                kept["retained_dir"] += 1
+                continue
             if not p.is_file():
-                continue
-            # Parse <poster_id>_v<n>.ext, <poster_id>_v<n>_bg.ext, or
-            # <poster_id>.ext (single-variant). Variant is int or None.
-            stem = p.stem
-            m = _re.match(r"^(?P<pid>.+?)_v(?P<v>\d+)(?:_bg)?$", stem)
-            if m:
-                pid = m.group("pid")
-                vnum = int(m.group("v"))
-            else:
-                # Single-variant: strip trailing _bg if present.
-                pid = stem[:-3] if stem.endswith("_bg") else stem
-                vnum = None
-
-            pair = (pid, vnum)
-            if pair in kept_pairs:
-                kept["kept"] += 1
-                continue
-            if pair in flagged_pairs:
-                kept["flagged"] += 1
-                continue
-            if pair in rated_pairs:
-                kept["rated"] += 1
                 continue
             if p.stat().st_mtime >= cutoff:
                 kept["fresh"] += 1
@@ -1555,11 +1861,10 @@ def _plan_flush(keep_days: int = 2) -> dict:
             delete.append(p)
             total_bytes += p.stat().st_size
 
+    retained_count = len(_read_retained())
     return {"delete": delete, "keep": kept, "bytes": total_bytes,
             "keep_days": keep_days,
-            "protected_kept_pairs": len(kept_pairs),
-            "protected_flagged_pairs": len(flagged_pairs),
-            "protected_rated_pairs": len(rated_pairs)}
+            "retained_count": retained_count}
 
 
 @app.post("/gallery/flush/preview", response_class=HTMLResponse)
@@ -1573,13 +1878,9 @@ async def gallery_flush_preview(request: Request, keep_days: int = Form(2)):
         f'<b>Flush preview (keeping last {keep_days} day(s))</b><br>'
         f'Would delete <b>{len(plan["delete"])}</b> files '
         f'(<b>{mb:.1f} MB</b>).<br>'
-        f'Preserved: <b>{plan["keep"]["kept"]}</b> kept, '
-        f'<b>{plan["keep"]["flagged"]}</b> flagged as good image, '
-        f'<b>{plan["keep"]["rated"]}</b> rated loved/preferred, '
-        f'<b>{plan["keep"]["fresh"]}</b> fresh (within cutoff).<br>'
-        f'Protected variants: {plan["protected_kept_pairs"]} kept, '
-        f'{plan["protected_flagged_pairs"]} flagged, '
-        f'{plan["protected_rated_pairs"]} rated.<br><br>'
+        f'Preserved: <b>{plan["keep"]["fresh"]}</b> fresh (within cutoff).<br>'
+        f'Retained archive (posters/retained/): <b>{plan["retained_count"]}</b> variant(s), '
+        f'untouched.<br><br>'
         f'<button class="btn" style="background:var(--error,#c0392b); color:white; '
         f'border-color:var(--error,#c0392b); font-size:0.65rem;" '
         f'hx-post="/gallery/flush" hx-vals=\'{{"keep_days": {keep_days}}}\' '
@@ -1622,7 +1923,7 @@ async def gallery_flush(request: Request, keep_days: int = Form(2)):
 
     mb = plan["bytes"] / (1024 * 1024)
     add_log(f"Gallery flush: deleted {deleted} files ({mb:.1f} MB), "
-            f"{failed} failed, kept {keep_days} days + flagged/rated")
+            f"{failed} failed, kept {keep_days} days (retained/ untouched)")
     html = (
         f'<div style="padding:0.75rem; background:#e8f5e9; border:1.5px solid #2e7d32; '
         f'border-radius:4px; font-size:0.7rem;">'

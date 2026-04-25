@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}— Retained Posters{% endblock %}
+{% block content %}
+
+<div class="page-label">Gallery</div>
+<div class="page-title">Retained Posters</div>
+<div class="page-desc">Variants with any retention signal (kept, flagged as good image, or rated). Files live under <code>posters/retained/</code> and survive every flush. Unticking the last signal moves a variant back to the main gallery.</div>
+
+<div style="margin:0.75rem 0; font-size:0.65rem; color:var(--muted);">
+  <a href="/gallery" class="btn ghost" style="font-size:0.6rem; padding:0.2rem 0.6rem;">← Main gallery</a>
+  <span style="margin-left:0.75rem;">{{ posters|length }} poster(s) in the retained archive.</span>
+</div>
+
+{% if not posters %}
+<div class="card" style="margin-top:1rem;">
+  <div style="font-size:0.7rem; color:var(--muted);">No retained posters yet. Rate, flag, or keep a variant from the gallery to move it here.</div>
+</div>
+{% endif %}
+
+<div class="poster-grid" style="display:grid !important; grid-template-columns:1fr 1fr !important; gap:1.2rem; margin-top:1rem; width:100%; max-width:1400px;">
+  {% for p in posters %}
+  <div class="card" style="padding:0.8rem; overflow:hidden; box-sizing:border-box;">
+    <div style="display:flex; align-items:baseline; gap:0.5rem; margin-bottom:0.5rem;">
+      <div style="font-size:0.72rem; font-weight:600;">{{ p.display_name }}</div>
+      {% if p.run_suffix %}
+      <div style="font-size:0.55rem; color:var(--muted); font-family:'DM Mono',monospace;">run {{ p.run_suffix }}</div>
+      {% endif %}
+      <button class="btn ghost" style="margin-left:auto; font-size:0.55rem; padding:0.15rem 0.5rem; color:var(--error); border-color:var(--error);"
+              hx-post="/gallery/delete-poster"
+              hx-vals='{"poster_id": "{{ p.poster_id }}", "source": "retained"}'
+              hx-confirm="Delete ALL retained variants of {{ p.display_name }}? This removes PNG, bg PNG, SVG, sidecar and index entry for every variant. Cannot be undone.">
+        delete all
+      </button>
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.6rem; width:100%; max-width:100%; box-sizing:border-box;">
+      {% for v in p.variants %}
+      <div style="display:flex; flex-direction:column; gap:0.3rem; min-width:0;">
+        <a href="{{ v.url_prefix }}/{{ v.filename }}" target="_blank"
+           style="display:block; line-height:0; background:#222; border:1px solid var(--rule);
+                  aspect-ratio: 3 / 4; overflow:hidden; width:100%;">
+          <img src="{{ v.url_prefix }}/{{ v.filename }}"
+               style="width:100%; height:100%; object-fit:contain; display:block;"
+               alt="variant {{ v.variant }}">
+        </a>
+        <div style="font-size:0.58rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:0.3rem;">
+          <span>
+            variant {{ v.variant }}
+            {% if v.has_sidecar %}
+              {% if v.template_id %}
+                {% if v.template_rating == 'loved' %}
+                  {% set rbg = '#ffd9e6' %}{% set rfg = '#b2003d' %}{% set ricon = '💖' %}{% set rtitle = 'loved (rating boost)' %}
+                {% elif v.template_rating == 'preferred' %}
+                  {% set rbg = '#d9f2e1' %}{% set rfg = '#1b6b2e' %}{% set ricon = '👍' %}{% set rtitle = 'preferred (rating boost)' %}
+                {% elif v.template_rating == 'rejected' %}
+                  {% set rbg = '#f5d7d7' %}{% set rfg = '#9e1f1f' %}{% set ricon = '👎' %}{% set rtitle = 'rejected (surfaced as last-resort)' %}
+                {% else %}
+                  {% set rbg = '#e6eefc' %}{% set rfg = '#0d4fa0' %}{% set ricon = '🧩' %}{% set rtitle = 'unrated template (exploration slot)' %}
+                {% endif %}
+                <span title="{{ ricon }} {{ rtitle }} · Template: {{ v.template_id }}"
+                      style="margin-left:0.3rem; padding:0.05rem 0.3rem; background:{{ rbg }}; color:{{ rfg }}; border-radius:3px; font-size:0.52rem;">
+                  {{ ricon }} {{ v.template_id[:14] }}{% if v.template_id|length > 14 %}…{% endif %}
+                </span>
+              {% else %}
+                <span title="Pure-LLM generated layout (no template)"
+                      style="margin-left:0.3rem; padding:0.05rem 0.3rem; background:#fff3d9; color:#8b5a00; border-radius:3px; font-size:0.52rem;">
+                  📝 LLM
+                </span>
+              {% endif %}
+            {% endif %}
+          </span>
+          <span style="white-space:nowrap;">
+            <a href="{{ v.url_prefix }}/{{ v.filename }}" download style="font-size:0.58rem;">png</a>
+            {% if v.has_sidecar %}
+            &middot;
+            <a href="{{ v.url_prefix }}/{{ p.poster_id }}_v{{ v.variant }}.svg" download
+               style="font-size:0.58rem;">svg</a>
+            {% endif %}
+            &middot;
+            <a href="#" style="font-size:0.58rem; color:var(--error);"
+               hx-post="/gallery/delete-variant"
+               hx-vals='{"poster_id": "{{ p.poster_id }}", "variant": "{{ v.variant }}", "source": "retained"}'
+               hx-confirm="Delete retained variant {{ v.variant }} of {{ p.display_name }}?">delete</a>
+          </span>
+        </div>
+        {{ v.rating_widget|safe }}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="nav-footer">
+  <a href="/" class="btn ghost">← Home</a>
+  <a href="/gallery" class="btn ghost">Main gallery →</a>
+</div>
+
+{% endblock %}
