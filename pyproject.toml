@@ -1,0 +1,21 @@
+[project]
+name = "poster-gen-qwen"
+version = "0.1.0"
+description = "AI poster generation (FastAPI + HTMX UI, vLLM LLM/VLM, ComfyUI image gen)"
+requires-python = ">=3.12,<3.13"
+# Runtime only. The retired diffusers backend (torch/diffusers/torchao) is not installed.
+# System deps: libcairo2-dev, libgirepository-2.0-dev, gir1.2-pango-1.0 (see ~/Infrastructure/bootstrap/05-build-libs.sh)
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "jinja2",
+    "python-multipart",
+    "pillow",
+    "numpy",
+    "requests",
+    "pycairo",
+    "pygobject",
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,51 @@
+services:
+  vllm-gemma4:
+    image: vllm/vllm-openai:v0.30.0
+    entrypoint: ["vllm", "serve"]
+    container_name: vllm-server-gemma4
+    restart: "no"
+    network_mode: host
+    shm_size: '4g'
+    volumes:
+      - ${HOME}/AI/Models/HuggingFace:/root/.cache/huggingface
+      - ${HOME}/.cache/triton:/root/.cache/triton
+      - ${HOME}/.cache/flashinfer:/root/.cache/flashinfer
+      - ${HOME}/.cache/vllm:/root/.cache/vllm
+    environment:
+      - NCCL_IGNORE_CPU_AFFINITY=1
+      - OMP_NUM_THREADS=20
+    command:
+      - /root/.cache/huggingface/hub/models--RedHatAI--gemma-4-26B-A4B-it-NVFP4/snapshots/7393fff5a5339e484c2206596de07abb2656afb4
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8005"
+      - --max-model-len
+      - "14336"
+      - --max-num-batched-tokens
+      - "8192"
+      - --max-num-seqs
+      - "24"
+      - --gpu-memory-utilization
+      - "0.4"
+      - --enable-prefix-caching
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - gemma4
+      - --reasoning-parser
+      - gemma4
+      - --kv-cache-dtype
+      - fp8
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 900s

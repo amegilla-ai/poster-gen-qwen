@@ -16,7 +16,8 @@ ui/rendered
 /posters
 /test_posters
 /tests
-/models
+/models/*
+!/models/docker-compose.*.yml
 /runs
 /.claude
 /data/image_good_examples

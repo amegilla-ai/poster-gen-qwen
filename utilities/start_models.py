@@ -210,20 +210,20 @@ def _start_llamacpp_terminal():
 
 
 
-COMFY_COMPOSE_DIR = Path.home() / "DGX-Spark-ComfyUI"
+COMFY_COMPOSE_DIR = Path.home() / "Infrastructure" / "docker" / "comfyui"
 
 
 def start_comfyui_terminal():
     """Start the DGX-Spark-ComfyUI container via docker compose.
 
     The canonical ComfyUI setup on this machine is the `comfyui-spark` container
-    built from ~/DGX-Spark-ComfyUI/ (CUDA 13.1, PyTorch cu130, SageAttention
+    built from ~/Infrastructure/docker/comfyui/ (CUDA 13.1, PyTorch cu130, SageAttention
     compiled for sm_121, comfy_kitchen NVFP4 wheel + unified-memory patch).
     See docs/comfy-mem.md for the patch rationale.
     """
     compose_file = COMFY_COMPOSE_DIR / "docker-compose.yml"
     if not compose_file.exists():
-        print(f"error: {compose_file} not found. Is ~/DGX-Spark-ComfyUI/ cloned?")
+        print(f"error: {compose_file} not found. Is ~/Infrastructure checked out?")
         return
     print("Starting comfyui-spark container on port 8188...")
     subprocess.Popen(
