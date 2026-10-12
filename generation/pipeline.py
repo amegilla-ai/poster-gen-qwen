@@ -3,7 +3,6 @@ import json
 import re
 import time
 import logging
-import torch
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -254,8 +253,10 @@ class Pipeline:
         self._stage("image_layout")
 
         # Diffusers: all prompts in one batched forward pass, all layouts in parallel
-        from generation.background_generation_diffusers import DiffusersBackgroundGenerator
-        if isinstance(self.bg_generator, DiffusersBackgroundGenerator):
+        # Checked by name so the ComfyUI backend doesn't need torch/diffusers installed
+        if type(self.bg_generator).__name__ == "DiffusersBackgroundGenerator":
+            import torch
+            from generation.background_generation_diffusers import DiffusersBackgroundGenerator
             canvas = self.poster_input.get("canvas", {})
             width = canvas.get("width", 1024)
             height = canvas.get("height", 1024)

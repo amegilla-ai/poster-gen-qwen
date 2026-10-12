@@ -467,17 +467,17 @@ def build_poster_json(data: dict) -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 async def step_describe(request: Request):
-    return templates.TemplateResponse("step_describe.html", {"request": request})
+    return templates.TemplateResponse(request, "step_describe.html", {"request": request})
 
 @app.get("/upload-json", response_class=HTMLResponse)
 async def upload_json(request: Request):
-    return templates.TemplateResponse("upload_json.html", {"request": request})
+    return templates.TemplateResponse(request, "upload_json.html", {"request": request})
 
 @app.get("/styles", response_class=HTMLResponse)
 async def styles_reference(request: Request):
     """Full-page reference gallery: every style with thumbnail + prompts.
     Grouped by category, grid reflows to fit viewport width."""
-    return templates.TemplateResponse("styles_reference.html", {
+    return templates.TemplateResponse(request, "styles_reference.html", {
         "request": request,
         "categories": STYLE_CATEGORIES,
         "styles_by_category": STYLES_BY_CATEGORY,
@@ -486,7 +486,7 @@ async def styles_reference(request: Request):
 
 @app.get("/step/vibe", response_class=HTMLResponse)
 async def step_vibe(request: Request):
-    return templates.TemplateResponse("step_vibe.html", {"request": request})
+    return templates.TemplateResponse(request, "step_vibe.html", {"request": request})
 
 @app.post("/step/vibe/generate", response_class=HTMLResponse)
 async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: str = Form("Instagram Portrait")):
@@ -502,7 +502,7 @@ async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: 
     response = client.generate(prompt=user_message, model=LLM_BASE_MODEL, temperature=0.8, max_tokens=2000)
     suggested = client.parse_json_response(response)
 
-    return templates.TemplateResponse("step_vibe_result.html", {
+    return templates.TemplateResponse(request, "step_vibe_result.html", {
         "request": request,
         "vibe": vibe,
         "size_name": size_name,
@@ -521,7 +521,7 @@ async def step_vibe_generate(request: Request, vibe: str = Form(""), size_name: 
 
 @app.post("/step/style", response_class=HTMLResponse)
 async def step_style(request: Request, description: str = Form("")):
-    return templates.TemplateResponse("step_style.html", {
+    return templates.TemplateResponse(request, "step_style.html", {
         "request": request, "description": description,
         "styles_config": STYLES,
         "style_categories": STYLE_CATEGORIES,
@@ -530,17 +530,17 @@ async def step_style(request: Request, description: str = Form("")):
 
 @app.post("/step/size", response_class=HTMLResponse)
 async def step_size(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine")):
-    return templates.TemplateResponse("step_size.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_presets": SIZE_PRESETS})
+    return templates.TemplateResponse(request, "step_size.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_presets": SIZE_PRESETS})
 
 @app.post("/step/text", response_class=HTMLResponse)
 async def step_text(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine"), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form("")):
-    return templates.TemplateResponse("step_text.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_name": size_name, "custom_width": custom_width, "custom_height": custom_height})
+    return templates.TemplateResponse(request, "step_text.html", {"request": request, "description": description, "styles": styles, "custom_style_desc": custom_style_desc, "style_mode": style_mode, "size_name": size_name, "custom_width": custom_width, "custom_height": custom_height})
 
 @app.post("/step/review", response_class=HTMLResponse)
 async def step_review(request: Request, description: str = Form(""), styles: list[str] = Form(default=[]), custom_style_desc: str = Form(""), style_mode: str = Form("combine"), size_name: str = Form("A3"), custom_width: str = Form(""), custom_height: str = Form(""), headline: str = Form(""), subheading: str = Form(""), body: str = Form(""), tagline: str = Form(""), text_style: str = Form("")):
     data = dict(description=description, styles=styles, size_name=size_name, custom_style_desc=custom_style_desc, style_mode=style_mode, custom_width=custom_width, custom_height=custom_height, headline=headline, subheading=subheading, body=body, tagline=tagline, text_style=text_style)
     poster_json = build_poster_json(data)
-    return templates.TemplateResponse("step_review.html", {"request": request, **data, "poster_json": json.dumps(poster_json, indent=2), "poster_id": poster_json["poster_id"]})
+    return templates.TemplateResponse(request, "step_review.html", {"request": request, **data, "poster_json": json.dumps(poster_json, indent=2), "poster_id": poster_json["poster_id"]})
 
 @app.post("/generate", response_class=HTMLResponse)
 async def generate(request: Request, background_tasks: BackgroundTasks,
@@ -572,7 +572,7 @@ async def generate(request: Request, background_tasks: BackgroundTasks,
     background_tasks.add_task(run_pipeline, poster_id, single, pipeline_type, num_variants, refine_iterations)
     add_log(f"Job {poster_id[:8]} queued ({num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
-    return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
+    return templates.TemplateResponse(request, "generating.html", {"request": request, "poster_id": poster_id})
 
 @app.post("/regenerate", response_class=HTMLResponse)
 async def regenerate(request: Request, background_tasks: BackgroundTasks,
@@ -599,7 +599,7 @@ async def regenerate(request: Request, background_tasks: BackgroundTasks,
     background_tasks.add_task(run_pipeline, poster_id, single, pipeline_type, num_variants, refine_iterations)
     add_log(f"Job {poster_id[:8]} queued (regenerate, {num_variants} variant(s), {pipeline_type}, refine={refine_iterations})")
 
-    return templates.TemplateResponse("generating.html", {"request": request, "poster_id": poster_id})
+    return templates.TemplateResponse(request, "generating.html", {"request": request, "poster_id": poster_id})
 
 @app.get("/status/{poster_id}", response_class=HTMLResponse)
 async def job_status(request: Request, poster_id: str):
@@ -619,14 +619,14 @@ async def job_status(request: Request, poster_id: str):
             widgets["single"] = render_rating_widget(
                 poster_id, "single", current=ratings.get("single"),
                 flagged=("single" in flagged), kept=("single" in kept))
-        return templates.TemplateResponse("results.html", {
+        return templates.TemplateResponse(request, "results.html", {
             "request": request, "poster_id": poster_id,
             "result": job.get("result"), "num_variants": num_v,
             "pipeline_type": job.get("pipeline_type", "standard"),
             "poster_json": json.dumps(job.get("poster_json", {}), indent=2),
             "rating_widgets": widgets,
         })
-    return templates.TemplateResponse("status_fragment.html", {
+    return templates.TemplateResponse(request, "status_fragment.html", {
         "request": request,
         "status": job.get("status", "unknown"),
         "stage": job.get("stage"),
@@ -1500,7 +1500,7 @@ def _queue_fanout_as_batch(expanded_briefs: list[dict], num_variants: int,
 
 @app.get("/upload-batch-json", response_class=HTMLResponse)
 async def upload_batch_page(request: Request):
-    return templates.TemplateResponse("upload_batch.html", {
+    return templates.TemplateResponse(request, "upload_batch.html", {
         "request": request,
         "submit_token": uuid.uuid4().hex,
     })
@@ -1547,7 +1547,7 @@ async def upload_batch_submit(request: Request, background_tasks: BackgroundTask
             errors.append(f"{f.filename}: {type(e).__name__}: {e}")
 
     if not parsed:
-        return templates.TemplateResponse("upload_batch.html", {
+        return templates.TemplateResponse(request, "upload_batch.html", {
             "request": request, "errors": errors,
             "error_summary": "No valid briefs - fix and resubmit.",
             "submit_token": submit_token or uuid.uuid4().hex,
@@ -1611,7 +1611,7 @@ async def batch_dashboard(request: Request, batch_id: str):
     if not batch:
         return HTMLResponse("<p>Batch not found</p>", status_code=404)
     _attach_batch_rating_widgets(batch)
-    return templates.TemplateResponse("batch_dashboard.html", {
+    return templates.TemplateResponse(request, "batch_dashboard.html", {
         "request": request, "batch": batch,
     })
 
@@ -1624,7 +1624,7 @@ async def batches_list(request: Request):
         key=lambda b: b.get("started_at", ""),
         reverse=True,
     )[:10]
-    return templates.TemplateResponse("batches_list.html", {
+    return templates.TemplateResponse(request, "batches_list.html", {
         "request": request, "batches": items,
     })
 
@@ -1704,7 +1704,7 @@ async def gallery(request: Request):
     variants live under posters/retained/ and appear on /retained instead).
     Filesystem is source of truth - no JOBS/BATCHES dependency."""
     posters = _scan_poster_dir(root_path / "posters", "/posters")
-    return templates.TemplateResponse("gallery.html", {
+    return templates.TemplateResponse(request, "gallery.html", {
         "request": request, "posters": posters,
     })
 
@@ -1716,7 +1716,7 @@ async def retained_gallery(request: Request):
     posters/retained/ with a per-variant record in retained/index.jsonl
     carrying the regenerate payload (brief, design, final FLUX prompt)."""
     posters = _scan_poster_dir(_retained_dir(), "/posters/retained")
-    return templates.TemplateResponse("retained.html", {
+    return templates.TemplateResponse(request, "retained.html", {
         "request": request, "posters": posters,
     })
 
@@ -1959,7 +1959,7 @@ async def batch_status_fragment(request: Request, batch_id: str):
     if not batch:
         return HTMLResponse("")
     _attach_batch_rating_widgets(batch)
-    response = templates.TemplateResponse("batch_dashboard_fragment.html", {
+    response = templates.TemplateResponse(request, "batch_dashboard_fragment.html", {
         "request": request, "batch": batch,
     })
     # Once the batch reaches a terminal state, tell HTMX to stop polling by
@@ -2198,7 +2198,7 @@ async def admin(request: Request):
         else:
             m["status"] = "running" if _check_alive(m["port"]) else "stopped"
     import utilities.config as cfg
-    return templates.TemplateResponse("admin.html", {
+    return templates.TemplateResponse(request, "admin.html", {
         "request": request, "models": MODELS, "log": ADMIN_LOG,
         "stage_options": list(MODELS.keys()), "lora": load_lora_config(),
         "lora_image_prompt_enabled": cfg.LORA_IMAGE_PROMPT_ENABLED,
@@ -2213,7 +2213,7 @@ async def model_status_refresh(request: Request):
             m["status"] = "running" if _diffusers_loaded() else "stopped"
         else:
             m["status"] = "running" if _check_alive(m["port"]) else "stopped"
-    return templates.TemplateResponse("model_list_fragment.html", {"request": request, "models": MODELS})
+    return templates.TemplateResponse(request, "model_list_fragment.html", {"request": request, "models": MODELS})
 
 @app.post("/admin/model/{model_id}/{action}", response_class=HTMLResponse)
 async def model_action(request: Request, model_id: str, action: str):
@@ -2244,7 +2244,7 @@ async def model_action(request: Request, model_id: str, action: str):
                 m["status"] = "running" if _diffusers_loaded() else "stopped"
             else:
                 m["status"] = "running" if _check_alive(m["port"]) else "stopped"
-    return templates.TemplateResponse("model_list_fragment.html", {"request": request, "models": MODELS})
+    return templates.TemplateResponse(request, "model_list_fragment.html", {"request": request, "models": MODELS})
 
 @app.get("/admin/job/{poster_id}/log", response_class=HTMLResponse)
 async def job_log(request: Request, poster_id: str):
@@ -2253,19 +2253,19 @@ async def job_log(request: Request, poster_id: str):
     lines = summary_file.read_text().splitlines() if summary_file.exists() else ["No log yet"]
     job = JOBS.get(poster_id, {})
     still_running = job.get("status") not in ("done", "error", None)
-    return templates.TemplateResponse("job_log_fragment.html", {
+    return templates.TemplateResponse(request, "job_log_fragment.html", {
         "request": request, "lines": lines, "poster_id": poster_id, "still_running": still_running,
     })
 
 @app.get("/admin/log", response_class=HTMLResponse)
 async def admin_log(request: Request):
-    return templates.TemplateResponse("log_fragment.html", {"request": request, "log": ADMIN_LOG})
+    return templates.TemplateResponse(request, "log_fragment.html", {"request": request, "log": ADMIN_LOG})
 
 @app.post("/admin/log/clear", response_class=HTMLResponse)
 async def clear_log(request: Request):
     ADMIN_LOG.clear()
     add_log("Log cleared")
-    return templates.TemplateResponse("log_fragment.html", {"request": request, "log": ADMIN_LOG})
+    return templates.TemplateResponse(request, "log_fragment.html", {"request": request, "log": ADMIN_LOG})
 
 @app.post("/admin/settings/save", response_class=HTMLResponse)
 async def settings_save(request: Request):
@@ -2278,7 +2278,7 @@ async def settings_save(request: Request):
     import importlib, utilities.config as cfg
     importlib.reload(cfg)
     add_log("Settings saved")
-    return templates.TemplateResponse("settings_fragment.html", {
+    return templates.TemplateResponse(request, "settings_fragment.html", {
         "request": request, "s": _current_settings(), "saved": True,
     })
 
@@ -2296,7 +2296,7 @@ async def lora_save(request: Request,
     save_lora_config(config)
     add_log("LoRA config saved")
     import utilities.config as cfg
-    return templates.TemplateResponse("lora_config_fragment.html", {
+    return templates.TemplateResponse(request, "lora_config_fragment.html", {
         "request": request, "lora": config, "saved": True,
         "lora_image_prompt_enabled": cfg.LORA_IMAGE_PROMPT_ENABLED,
         "lora_layout_enabled": cfg.LORA_LAYOUT_ENABLED,
@@ -2314,7 +2314,7 @@ async def lora_toggle(request: Request, adapter: str):
         importlib.reload(cfg)
         add_log(f"LoRA {adapter} {'disabled' if current else 'enabled'}")
     import utilities.config as cfg2
-    return templates.TemplateResponse("lora_config_fragment.html", {
+    return templates.TemplateResponse(request, "lora_config_fragment.html", {
         "request": request, "lora": load_lora_config(), "saved": False,
         "lora_image_prompt_enabled": cfg2.LORA_IMAGE_PROMPT_ENABLED,
         "lora_layout_enabled": cfg2.LORA_LAYOUT_ENABLED,
@@ -2333,7 +2333,7 @@ async def browse(request: Request, path: str = "/", field: str = ""):
     except PermissionError:
         pass
     parent = str(p.parent) if p != p.parent else str(p)
-    return templates.TemplateResponse("browse_fragment.html", {
+    return templates.TemplateResponse(request, "browse_fragment.html", {
         "request": request,
         "current": str(p),
         "parent": parent,
